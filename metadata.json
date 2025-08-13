@@ -1,0 +1,5 @@
+{
+  "name": "KVS Chhawla Finance Data Handler",
+  "description": "An intelligent data handling application for KVS Chhawla that uses Gemini to extract financial data from uploaded bill and receipt images, organizes it, and allows for exporting as an Excel file.",
+  "requestFramePermissions": []
+}

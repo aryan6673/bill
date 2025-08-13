@@ -1,0 +1,194 @@
+import React, { useState, useCallback } from 'react';
+import Header from './components/Header';
+import ImageUploader from './components/ImageUploader';
+import DataTable from './components/DataTable';
+import { FinanceEntry, ExtractedData, ChatMessage } from './types';
+import { extractFinanceDataFromImage, answerFromData } from './services/geminiService';
+import { parseExcelFile } from './utils/excelUtils';
+import { ErrorIcon } from './components/icons';
+import WelcomeScreen from './components/WelcomeScreen';
+import ChatInterface from './components/ChatInterface';
+import CategoryModal from './components/CategoryModal';
+
+type AppState = 'welcome' | 'running';
+
+interface PendingItem {
+    entry: Omit<FinanceEntry, 'id' | 'category'>;
+    suggestedCategory: string;
+}
+
+const App = () => {
+    const [appState, setAppState] = useState<AppState>('welcome');
+    const [financeData, setFinanceData] = useState<FinanceEntry[]>([]);
+    const [categories, setCategories] = useState<string[]>(['Uncategorized']);
+    
+    const [isLoading, setIsLoading] = useState(false);
+    const [isChatLoading, setIsChatLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+    const [pendingItem, setPendingItem] = useState<PendingItem | null>(null);
+
+    const handleStartFresh = () => {
+        setFinanceData([]);
+        setCategories(['Uncategorized']);
+        setAppState('running');
+    };
+
+    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        // Reset file input to allow uploading the same file again
+        e.target.value = '';
+
+        setIsLoading(true);
+        setError(null);
+        try {
+            const { financeData: parsedData, categories: parsedCategories } = await parseExcelFile(file);
+            setFinanceData(parsedData);
+            setCategories(parsedCategories);
+            setAppState('running');
+        } catch (err) {
+            if (err instanceof Error) setError(err.message);
+            else setError("An unknown error occurred while parsing the file.");
+        } finally {
+            setIsLoading(false);
+        }
+    };
+    
+    const processExtractedData = (data: ExtractedData) => {
+        const newItems = data.items.map(item => ({
+             entry: {
+                date: data.date || 'N/A',
+                vendor: data.vendor || 'N/A',
+                item: item.itemDescription || 'N/A',
+                quantity: typeof item.quantity === 'number' ? item.quantity : 0,
+                unitPrice: typeof item.unitPrice === 'number' ? item.unitPrice : 0,
+                totalPrice: typeof item.totalPrice === 'number' ? item.totalPrice : 0,
+            },
+            suggestedCategory: item.categorySuggestion || 'Uncategorized'
+        }));
+        
+        const itemsWithExistingCategory = newItems.filter(i => categories.includes(i.suggestedCategory));
+        const itemsWithNewCategory = newItems.filter(i => !categories.includes(i.suggestedCategory));
+        
+        // Add all items that have a known category right away
+        const newEntries: FinanceEntry[] = itemsWithExistingCategory.map((item, index) => ({
+            id: `${Date.now()}-auto-${index}`,
+            ...item.entry,
+            category: item.suggestedCategory
+        }));
+        if(newEntries.length > 0) {
+            setFinanceData(prev => [...prev, ...newEntries]);
+        }
+
+        // For items with new categories, show a modal for the first one.
+        // A more robust solution might queue them, but this is simpler for now.
+        if (itemsWithNewCategory.length > 0) {
+            setPendingItem(itemsWithNewCategory[0]);
+        }
+    }
+
+    const handleAnalyzeImage = useCallback(async (base64Image: string) => {
+        setIsLoading(true);
+        setError(null);
+        try {
+            const extractedData = await extractFinanceDataFromImage(base64Image, categories);
+            processExtractedData(extractedData);
+        } catch (err) {
+            if (err instanceof Error) setError(err.message);
+            else setError("An unknown error occurred during analysis.");
+        } finally {
+            setIsLoading(false);
+        }
+    }, [categories]);
+
+    const handleCategoryApproval = () => {
+        if (!pendingItem) return;
+        const { entry, suggestedCategory } = pendingItem;
+        
+        setCategories(prev => [...new Set([...prev, suggestedCategory])]);
+        setFinanceData(prev => [...prev, { id: `${Date.now()}-approved`, ...entry, category: suggestedCategory }]);
+        
+        setPendingItem(null);
+    };
+    
+    const handleCategoryRejection = () => {
+        if (!pendingItem) return;
+        const { entry } = pendingItem;
+        
+        setFinanceData(prev => [...prev, { id: `${Date.now()}-rejected`, ...entry, category: 'Uncategorized' }]);
+        
+        setPendingItem(null);
+    };
+
+    const handleSendMessage = async (message: string) => {
+        setIsChatLoading(true);
+        const userMessage: ChatMessage = { role: 'user', text: message };
+        setChatMessages(prev => [...prev, userMessage]);
+
+        try {
+            const aiResponse = await answerFromData(message, financeData);
+            const modelMessage: ChatMessage = { role: 'model', text: aiResponse };
+            setChatMessages(prev => [...prev, modelMessage]);
+        } catch (err) {
+             if (err instanceof Error) {
+                const errorMessage: ChatMessage = { role: 'model', text: `Error: ${err.message}` };
+                setChatMessages(prev => [...prev, errorMessage]);
+            }
+        } finally {
+            setIsChatLoading(false);
+        }
+    };
+    
+    if (appState === 'welcome') {
+        return <WelcomeScreen onStartFresh={handleStartFresh} onUpload={handleFileUpload} isLoading={isLoading} />;
+    }
+
+    return (
+        <div className="h-screen bg-brand-secondary flex flex-col">
+            {pendingItem && (
+                <CategoryModal 
+                    suggestedCategory={pendingItem.suggestedCategory}
+                    onApprove={handleCategoryApproval}
+                    onReject={handleCategoryRejection}
+                />
+            )}
+            <Header />
+            <main className="flex-grow container mx-auto p-4 md:p-8 flex flex-col gap-6 overflow-hidden">
+                {error && (
+                    <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg relative flex items-center flex-shrink-0" role="alert">
+                         <ErrorIcon />
+                        <span className="block sm:inline select-none">{error}</span>
+                        <button onClick={() => setError(null)} className="absolute top-0 bottom-0 right-0 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-red-400 rounded-md">
+                            <span className="text-2xl text-red-500">×</span>
+                        </button>
+                    </div>
+                )}
+                <div className="flex-grow flex flex-col lg:flex-row gap-8 min-h-0">
+                    {/* Left Column: Fixed width on large screens */}
+                    <div className="flex flex-col gap-8 lg:w-[450px] lg:flex-shrink-0">
+                         <ImageUploader onAnalyze={handleAnalyzeImage} isLoading={isLoading} />
+                         <ChatInterface messages={chatMessages} onSendMessage={handleSendMessage} isLoading={isChatLoading} />
+                    </div>
+                    {/* Right Column: Takes remaining space and stretches vertically */}
+                    <div className="flex-grow relative">
+                        {isLoading && !pendingItem && (
+                            <div className="absolute inset-0 bg-white bg-opacity-75 flex justify-center items-center rounded-xl z-20">
+                                <div className="text-center">
+                                    <div className="animate-spin rounded-full h-12 w-12 border-b-4 border-brand-blue mx-auto"></div>
+                                    <p className="mt-4 text-brand-blue font-semibold select-none">Gemini is thinking...</p>
+                                    <p className="text-sm text-slate-600 select-none">Extracting data & categories...</p>
+                                </div>
+                            </div>
+                        )}
+                        <DataTable data={financeData} categories={categories} />
+                    </div>
+                </div>
+            </main>
+        </div>
+    );
+};
+
+export default App;
