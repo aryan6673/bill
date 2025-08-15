@@ -27,8 +27,8 @@ const DataTable: React.FC<DataTableProps> = ({ data, categories, onUpdate, onDel
     }, [data, search]);
 
     const openEditModal = (row: FinanceEntry) => {
-        setEditingId(row.id);
-        setDraft({ ...row });
+    setEditingId(row.id);
+    setDraft({ ...row });
     };
     const closeEditModal = () => { setEditingId(null); setDraft({}); };
     const saveEdit = () => {
@@ -41,7 +41,7 @@ const DataTable: React.FC<DataTableProps> = ({ data, categories, onUpdate, onDel
             category: draft.category || 'Uncategorized',
             quantity: Number(draft.quantity) || 0,
             unitPrice: Number(draft.unitPrice) || 0,
-            totalPrice: Number(draft.totalPrice) || 0,
+            totalPrice: Number(draft.quantity) * Number(draft.unitPrice) || 0,
         };
         onUpdate(updated);
         closeEditModal();
@@ -119,7 +119,7 @@ const DataTable: React.FC<DataTableProps> = ({ data, categories, onUpdate, onDel
                     <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-xs sm:max-w-sm h-[85vh] flex flex-col animate-scaleIn overflow-hidden border border-slate-200">
                         <div className="p-4 border-b bg-gradient-to-r from-slate-50 to-slate-100">
                             <h3 className="text-base font-semibold text-brand-blue tracking-wide">Edit Entry</h3>
-                            <p className="text-[10px] text-slate-500 mt-1">Update fields and save. Totals not auto-calculated.</p>
+                            <p className="text-[10px] text-slate-500 mt-1">Update fields and save. Total auto-calculates.</p>
                         </div>
                         <div className="p-4 flex-1 overflow-y-auto text-xs space-y-4">
                             <label className="flex flex-col gap-1">
@@ -139,9 +139,17 @@ const DataTable: React.FC<DataTableProps> = ({ data, categories, onUpdate, onDel
                                 <input value={draft.category as string || ''} onChange={e=>setDraft(d=>({...d,category:e.target.value}))} className="border rounded p-2 text-xs" />
                             </label>
                             <div className="grid grid-cols-3 gap-3">
-                                <label className="flex flex-col gap-1 col-span-1"><span className="font-medium">Qty</span><input type="number" value={draft.quantity as number || 0} onChange={e=>setDraft(d=>({...d,quantity:Number(e.target.value)}))} className="border rounded p-2 text-xs" /></label>
-                                <label className="flex flex-col gap-1 col-span-1"><span className="font-medium">Unit</span><input type="number" value={draft.unitPrice as number || 0} onChange={e=>setDraft(d=>({...d,unitPrice:Number(e.target.value)}))} className="border rounded p-2 text-xs" /></label>
-                                <label className="flex flex-col gap-1 col-span-1"><span className="font-medium">Total</span><input type="number" value={draft.totalPrice as number || 0} onChange={e=>setDraft(d=>({...d,totalPrice:Number(e.target.value)}))} className="border rounded p-2 text-xs" /></label>
+                                <label className="flex flex-col gap-1 col-span-1"><span className="font-medium">Qty</span><input type="number" value={draft.quantity as number || 0} onChange={e=>setDraft(d=>{
+                                    const quantity = Number(e.target.value);
+                                    const unitPrice = Number(d.unitPrice) || 0;
+                                    return { ...d, quantity, totalPrice: quantity * unitPrice };
+                                })} className="border rounded p-2 text-xs" /></label>
+                                <label className="flex flex-col gap-1 col-span-1"><span className="font-medium">Unit</span><input type="number" value={draft.unitPrice as number || 0} onChange={e=>setDraft(d=>{
+                                    const unitPrice = Number(e.target.value);
+                                    const quantity = Number(d.quantity) || 0;
+                                    return { ...d, unitPrice, totalPrice: quantity * unitPrice };
+                                })} className="border rounded p-2 text-xs" /></label>
+                                <label className="flex flex-col gap-1 col-span-1"><span className="font-medium">Total</span><input type="number" value={Number(draft.quantity) * Number(draft.unitPrice) || 0} readOnly className="border rounded p-2 text-xs bg-gray-100 cursor-not-allowed" tabIndex={-1} /></label>
                             </div>
                             <div className="pt-2 border-t">
                                 <button onClick={()=> setShowDeleteConfirm(true)} className="w-full text-center text-xs py-2 rounded bg-red-50 text-red-600 hover:bg-red-100 font-medium transition-colors">Delete Entry</button>
