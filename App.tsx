@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import Header from './components/Header';
 import ImageUploader from './components/ImageUploader';
 import DataTable from './components/DataTable';
@@ -9,6 +9,8 @@ import { ErrorIcon } from './components/icons';
 import WelcomeScreen from './components/WelcomeScreen';
 import ChatInterface from './components/ChatInterface';
 import CategoryModal from './components/CategoryModal';
+import LoginPage from './components/LoginPage';
+import { subscribeToAuth } from './services/firebase';
 
 type AppState = 'welcome' | 'running';
 
@@ -19,6 +21,9 @@ interface PendingItem {
 
 const App = () => {
     const [appState, setAppState] = useState<AppState>('welcome');
+    const [authChecking, setAuthChecking] = useState(true);
+    const [authLoading, setAuthLoading] = useState(false);
+    const [user, setUser] = useState<any>(null);
     const [financeData, setFinanceData] = useState<FinanceEntry[]>([]);
     const [categories, setCategories] = useState<string[]>(['Uncategorized']);
     
@@ -28,6 +33,14 @@ const App = () => {
 
     const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
     const [pendingItem, setPendingItem] = useState<PendingItem | null>(null);
+
+    useEffect(() => {
+        const unsub = subscribeToAuth(u => {
+            setUser(u);
+            setAuthChecking(false);
+        });
+        return () => unsub();
+    }, []);
 
     const handleStartFresh = () => {
         setFinanceData([]);
@@ -142,8 +155,19 @@ const App = () => {
         }
     };
     
+    if (authChecking) {
+        return <div className="h-screen flex items-center justify-center bg-slate-100"><div className="text-slate-600 animate-pulse">Checking session...</div></div>;
+    }
+
+    if (!user) {
+        return <LoginPage onLoggedIn={() => { /* state updates happen via listener */ }} loading={authLoading} setLoading={setAuthLoading} />;
+    }
+
     if (appState === 'welcome') {
-        return <WelcomeScreen onStartFresh={handleStartFresh} onUpload={handleFileUpload} isLoading={isLoading} />;
+        return <>
+            <Header user={user} />
+            <WelcomeScreen onStartFresh={handleStartFresh} onUpload={handleFileUpload} isLoading={isLoading} />
+        </>;
     }
 
     return (
@@ -155,7 +179,7 @@ const App = () => {
                     onReject={handleCategoryRejection}
                 />
             )}
-            <Header />
+            <Header user={user} />
             <main className="flex-grow container mx-auto p-4 md:p-8 flex flex-col gap-6 overflow-hidden">
                 {error && (
                     <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg relative flex items-center flex-shrink-0" role="alert">
