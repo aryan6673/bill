@@ -14,9 +14,11 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLoggedIn, loading, setLoading }
       setLoading(true);
       await signInWithGoogle();
       onLoggedIn();
-    } catch (e) {
-      console.error(e);
-      alert('Login failed');
+    } catch (e: any) {
+      console.error('Google sign-in error:', e);
+      const code = e?.code || 'unknown';
+      const msg = e?.message || 'No message';
+      alert(`Login failed (code: ${code}). Check console for details.`);
     } finally {
       setLoading(false);
     }

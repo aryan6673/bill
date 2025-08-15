@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import Header from './components/Header';
 import ImageUploader from './components/ImageUploader';
 import DataTable from './components/DataTable';
@@ -10,7 +10,8 @@ import WelcomeScreen from './components/WelcomeScreen';
 import ChatInterface from './components/ChatInterface';
 import CategoryModal from './components/CategoryModal';
 import LoginPage from './components/LoginPage';
-import { subscribeToAuth } from './services/firebase';
+import { subscribeToAuth, db } from './services/firebase';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 
 type AppState = 'welcome' | 'running';
 
@@ -24,6 +25,7 @@ const App = () => {
     const [authChecking, setAuthChecking] = useState(true);
     const [authLoading, setAuthLoading] = useState(false);
     const [user, setUser] = useState<any>(null);
+    const [initialized, setInitialized] = useState(false); // has user completed first-time setup
     const [financeData, setFinanceData] = useState<FinanceEntry[]>([]);
     const [categories, setCategories] = useState<string[]>(['Uncategorized']);
     
@@ -34,8 +36,29 @@ const App = () => {
     const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
     const [pendingItem, setPendingItem] = useState<PendingItem | null>(null);
 
+    const prevUidRef = useRef<string | null>(null);
+
     useEffect(() => {
         const unsub = subscribeToAuth(u => {
+            const newUid = u?.uid || null;
+            // If switching accounts (or signing out), clear in-memory data to avoid leakage
+            if (prevUidRef.current && prevUidRef.current !== newUid) {
+                setFinanceData([]);
+                setCategories(['Uncategorized']);
+                setChatMessages([]);
+                setPendingItem(null);
+                setAppState('welcome');
+                setInitialized(false);
+            }
+            if (!newUid) { // signed out
+                setFinanceData([]);
+                setCategories(['Uncategorized']);
+                setChatMessages([]);
+                setPendingItem(null);
+                setAppState('welcome');
+                setInitialized(false);
+            }
+            prevUidRef.current = newUid;
             setUser(u);
             setAuthChecking(false);
         });
@@ -46,7 +69,45 @@ const App = () => {
         setFinanceData([]);
         setCategories(['Uncategorized']);
         setAppState('running');
+        setInitialized(true);
     };
+
+    // Load user persisted data on auth
+    useEffect(() => {
+        const load = async () => {
+            if (!user) return;
+            const ref = doc(db, 'users', user.uid);
+            const snap = await getDoc(ref);
+            if (snap.exists()) {
+                const d = snap.data() as any;
+                if (Array.isArray(d.financeData)) setFinanceData(d.financeData as FinanceEntry[]);
+                if (Array.isArray(d.categories)) setCategories(d.categories as string[]);
+                if (d.initialized) {
+                    setInitialized(true);
+                    setAppState('running');
+                } else {
+                    setInitialized(false); // show welcome
+                }
+            } else {
+                setInitialized(false); // new user
+            }
+        };
+        load();
+    }, [user]);
+
+    // Persist whenever financeData or categories change (debounced via effect)
+    useEffect(() => {
+        if (!user || !initialized) return; // don't persist until first-time choice done
+        const save = async () => {
+            try {
+                const ref = doc(db, 'users', user.uid);
+                await setDoc(ref, { financeData, categories, initialized: true, updatedAt: Date.now() }, { merge: true });
+            } catch (e) {
+                console.warn('Failed to save user data', e);
+            }
+        };
+        save();
+    }, [financeData, categories, user, initialized]);
 
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -163,7 +224,7 @@ const App = () => {
         return <LoginPage onLoggedIn={() => { /* state updates happen via listener */ }} loading={authLoading} setLoading={setAuthLoading} />;
     }
 
-    if (appState === 'welcome') {
+    if (!initialized && appState === 'welcome') {
         return <>
             <Header user={user} />
             <WelcomeScreen onStartFresh={handleStartFresh} onUpload={handleFileUpload} isLoading={isLoading} />

@@ -12,6 +12,33 @@ dist
 dist-ssr
 *.local
 
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Logs & reports
+coverage
+*.lcov
+report-[0-9]*.json
+
+# OS / misc
+Thumbs.db
+*.DS_Store
+
+# Build caches
+.vite
+.turbo
+.parcel-cache
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# Optional: lock files (uncomment if you don't want them committed)
+# package-lock.json
+# yarn.lock
+# pnpm-lock.yaml
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
