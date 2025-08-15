@@ -3,9 +3,10 @@ import { signOutUser } from '../services/firebase';
 
 interface HeaderProps {
     user?: { displayName?: string | null; photoURL?: string | null; email?: string | null } | null;
+    onOpenProfile?: () => void;
 }
 
-const Header: React.FC<HeaderProps> = ({ user }) => {
+const Header: React.FC<HeaderProps> = ({ user, onOpenProfile }) => {
     const [open, setOpen] = useState(false);
     const initials = (user?.displayName || user?.email || '?').split(' ').map(w => w[0]).join('').slice(0,2).toUpperCase();
     return (
@@ -33,9 +34,10 @@ const Header: React.FC<HeaderProps> = ({ user }) => {
                         </button>
                         {open && (
                             <div className="absolute right-0 mt-3 w-56 bg-white rounded-lg shadow-lg border border-slate-200 py-2 animate-fade-in">
-                                <div className="px-4 py-2 border-b">
+                                <div className="px-4 py-2 border-b space-y-1">
                                     <p className="text-sm font-medium text-slate-800 truncate">{user.displayName || user.email}</p>
                                 </div>
+                                <button onClick={onOpenProfile} className="w-full text-left px-4 py-2 text-sm hover:bg-slate-100 text-slate-700">Go to Profile</button>
                                 <button onClick={() => signOutUser()} className="w-full text-left px-4 py-2 text-sm hover:bg-slate-100 text-slate-700">Sign out</button>
                             </div>
                         )}

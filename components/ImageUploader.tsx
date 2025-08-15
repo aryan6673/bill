@@ -65,10 +65,10 @@ const ImageUploader: React.FC<ImageUploaderProps> = ({ onAnalyze, isLoading }) =
     };
 
     return (
-        <div className="bg-white p-6 rounded-xl shadow-lg w-full">
-            <h2 className="text-xl font-semibold text-brand-blue mb-4 select-none">Upload a Bill or Receipt</h2>
+        <div className="bg-white p-4 rounded-xl shadow-lg w-full flex-shrink-0">
+            <h2 className="text-lg font-semibold text-brand-blue mb-3 select-none">Upload a Bill or Receipt</h2>
             <div 
-                className="border-2 border-dashed border-slate-300 rounded-lg p-6 text-center cursor-pointer hover:border-brand-blue transition-all focus:outline-none focus:ring-2 focus:ring-brand-accent"
+                className="border-2 border-dashed border-slate-300 rounded-lg p-4 text-center cursor-pointer hover:border-brand-blue transition-all focus:outline-none focus:ring-2 focus:ring-brand-accent"
                 onClick={() => fileInputRef.current?.click()}
                 onDrop={handleDrop}
                 onDragOver={handleDragOver}
@@ -86,28 +86,28 @@ const ImageUploader: React.FC<ImageUploaderProps> = ({ onAnalyze, isLoading }) =
                     accept="image/*"
                 />
                 {!selectedImage && (
-                    <div className="flex flex-col items-center text-slate-500">
-                        <UploadIcon />
-                        <p className="select-none">Drag & drop an image here, or click to select a file.</p>
-                        <p className="text-xs text-slate-400 mt-1 select-none">PNG, JPG, GIF up to 10MB</p>
+                    <div className="flex flex-col items-center text-slate-500 text-sm">
+                        <div className="scale-90 -mb-1"><UploadIcon /></div>
+                        <p className="select-none leading-snug">Drag & drop or click to choose.</p>
+                        <p className="text-[10px] text-slate-400 mt-1 select-none">PNG/JPG/GIF &lt; 10MB</p>
                     </div>
                 )}
                 {selectedImage && (
                     <div className="relative">
-                        <img src={selectedImage} alt="Preview" className="mx-auto max-h-60 rounded-lg shadow-md" />
-                        <p className="text-sm text-slate-600 mt-2 truncate select-none">{imageFile?.name}</p>
+                        <img src={selectedImage} alt="Preview" className="mx-auto max-h-44 rounded-lg shadow-md" />
+                        <p className="text-xs text-slate-600 mt-2 truncate select-none">{imageFile?.name}</p>
                     </div>
                 )}
             </div>
             {selectedImage && (
-                <div className="mt-6 flex justify-end">
+                <div className="mt-4 flex justify-end">
                     <button
                         onClick={handleAnalyzeClick}
                         disabled={isLoading}
-                        className="flex items-center justify-center bg-brand-blue hover:bg-sky-900 text-white font-bold py-2 px-6 rounded-lg shadow-md transition-all disabled:bg-slate-400 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-accent"
+                        className="flex items-center justify-center bg-brand-blue hover:bg-sky-900 text-white font-semibold py-2 px-4 rounded-lg shadow-md text-sm transition-all disabled:bg-slate-400 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-accent"
                     >
                         {isLoading ? <Spinner /> : <AnalyzeIcon />}
-                        <span className="ml-2">{isLoading ? 'Analyzing...' : 'Analyze Image'}</span>
+                        <span className="ml-1">{isLoading ? 'Analyzing...' : 'Analyze'}</span>
                     </button>
                 </div>
             )}

@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import Header from './components/Header';
+import ProfileModal from './components/ProfileModal';
 import ImageUploader from './components/ImageUploader';
 import DataTable from './components/DataTable';
 import { FinanceEntry, ExtractedData, ChatMessage } from './types';
@@ -28,6 +29,7 @@ const App = () => {
     const [initialized, setInitialized] = useState(false); // has user completed first-time setup
     const [financeData, setFinanceData] = useState<FinanceEntry[]>([]);
     const [categories, setCategories] = useState<string[]>(['Uncategorized']);
+    const [userDataLoading, setUserDataLoading] = useState(false); // loading persisted user data
     
     const [isLoading, setIsLoading] = useState(false);
     const [isChatLoading, setIsChatLoading] = useState(false);
@@ -35,6 +37,7 @@ const App = () => {
 
     const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
     const [pendingItem, setPendingItem] = useState<PendingItem | null>(null);
+    const [showProfile, setShowProfile] = useState(false);
 
     const prevUidRef = useRef<string | null>(null);
 
@@ -75,21 +78,26 @@ const App = () => {
     // Load user persisted data on auth
     useEffect(() => {
         const load = async () => {
-            if (!user) return;
-            const ref = doc(db, 'users', user.uid);
-            const snap = await getDoc(ref);
-            if (snap.exists()) {
-                const d = snap.data() as any;
-                if (Array.isArray(d.financeData)) setFinanceData(d.financeData as FinanceEntry[]);
-                if (Array.isArray(d.categories)) setCategories(d.categories as string[]);
-                if (d.initialized) {
-                    setInitialized(true);
-                    setAppState('running');
+            if (!user) { setUserDataLoading(false); return; }
+            setUserDataLoading(true);
+            try {
+                const ref = doc(db, 'users', user.uid);
+                const snap = await getDoc(ref);
+                if (snap.exists()) {
+                    const d = snap.data() as any;
+                    if (Array.isArray(d.financeData)) setFinanceData(d.financeData as FinanceEntry[]);
+                    if (Array.isArray(d.categories)) setCategories(d.categories as string[]);
+                    if (d.initialized) {
+                        setInitialized(true);
+                        setAppState('running');
+                    } else {
+                        setInitialized(false); // show welcome later
+                    }
                 } else {
-                    setInitialized(false); // show welcome
+                    setInitialized(false); // new user
                 }
-            } else {
-                setInitialized(false); // new user
+            } finally {
+                setTimeout(() => setUserDataLoading(false), 120); // small delay to avoid flicker
             }
         };
         load();
@@ -197,6 +205,14 @@ const App = () => {
         setPendingItem(null);
     };
 
+    const handleUpdateEntry = (updated: FinanceEntry) => {
+        setFinanceData(prev => prev.map(e => e.id === updated.id ? { ...updated } : e));
+    };
+
+    const handleDeleteEntry = (id: string) => {
+        setFinanceData(prev => prev.filter(e => e.id !== id));
+    };
+
     const handleSendMessage = async (message: string) => {
         setIsChatLoading(true);
         const userMessage: ChatMessage = { role: 'user', text: message };
@@ -224,15 +240,31 @@ const App = () => {
         return <LoginPage onLoggedIn={() => { /* state updates happen via listener */ }} loading={authLoading} setLoading={setAuthLoading} />;
     }
 
+    if (userDataLoading) {
+        return <>
+            <Header user={user} onOpenProfile={() => setShowProfile(true)} />
+            <div className="flex-1 h-[calc(100vh-80px)] flex items-center justify-center bg-brand-secondary">
+                <div className="bg-white px-8 py-10 rounded-xl shadow-lg border border-slate-200 text-center animate-scaleIn">
+                    <div className="relative mx-auto mb-6 h-16 w-16">
+                        <div className="absolute inset-0 rounded-full border-4 border-brand-blue border-t-transparent animate-spin"></div>
+                        <div className="absolute inset-2 rounded-full border-4 border-brand-accent border-b-transparent animate-spin-slow"></div>
+                    </div>
+                    <h2 className="text-xl font-semibold text-brand-blue mb-2 select-none">Loading your workspace...</h2>
+                    <p className="text-sm text-slate-600 max-w-sm select-none">Retrieving your saved finance data securely. Please wait a moment.</p>
+                </div>
+            </div>
+        </>;
+    }
+
     if (!initialized && appState === 'welcome') {
         return <>
-            <Header user={user} />
+            <Header user={user} onOpenProfile={() => setShowProfile(true)} />
             <WelcomeScreen onStartFresh={handleStartFresh} onUpload={handleFileUpload} isLoading={isLoading} />
         </>;
     }
 
     return (
-        <div className="h-screen bg-brand-secondary flex flex-col">
+        <div className="h-full bg-brand-secondary flex flex-col overflow-hidden">
             {pendingItem && (
                 <CategoryModal 
                     suggestedCategory={pendingItem.suggestedCategory}
@@ -240,8 +272,18 @@ const App = () => {
                     onReject={handleCategoryRejection}
                 />
             )}
-            <Header user={user} />
-            <main className="flex-grow container mx-auto p-4 md:p-8 flex flex-col gap-6 overflow-hidden">
+                        {showProfile && (
+                                <ProfileModal
+                                    user={user}
+                                    onClose={() => setShowProfile(false)}
+                                    onRecover={({ financeData: newData, categories: newCats }) => {
+                                        setFinanceData(newData);
+                                        setCategories(newCats.length ? newCats : ['Uncategorized']);
+                                    }}
+                                />
+                        )}
+                        <Header user={user} onOpenProfile={() => setShowProfile(true)} />
+            <main className="flex-grow p-4 md:p-6 flex flex-col gap-6 overflow-hidden">
                 {error && (
                     <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg relative flex items-center flex-shrink-0" role="alert">
                          <ErrorIcon />
@@ -251,14 +293,14 @@ const App = () => {
                         </button>
                     </div>
                 )}
-                <div className="flex-grow flex flex-col lg:flex-row gap-8 min-h-0">
+                <div className="flex-grow flex flex-col lg:flex-row gap-6 min-h-0 overflow-hidden">
                     {/* Left Column: Fixed width on large screens */}
-                    <div className="flex flex-col gap-8 lg:w-[450px] lg:flex-shrink-0">
+                    <div className="flex flex-col gap-6 lg:w-[430px] lg:flex-shrink-0 min-h-0 overflow-hidden">
                          <ImageUploader onAnalyze={handleAnalyzeImage} isLoading={isLoading} />
                          <ChatInterface messages={chatMessages} onSendMessage={handleSendMessage} isLoading={isChatLoading} />
                     </div>
                     {/* Right Column: Takes remaining space and stretches vertically */}
-                    <div className="flex-grow relative">
+                    <div className="flex-grow relative min-h-0 flex flex-col overflow-hidden">
                         {isLoading && !pendingItem && (
                             <div className="absolute inset-0 bg-white bg-opacity-75 flex justify-center items-center rounded-xl z-20">
                                 <div className="text-center">
@@ -268,7 +310,7 @@ const App = () => {
                                 </div>
                             </div>
                         )}
-                        <DataTable data={financeData} categories={categories} />
+                        <DataTable data={financeData} categories={categories} onUpdate={handleUpdateEntry} onDelete={handleDeleteEntry} />
                     </div>
                 </div>
             </main>

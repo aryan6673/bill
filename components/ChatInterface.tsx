@@ -30,7 +30,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ messages, onSendMessage, 
   };
 
   return (
-    <div className="bg-white rounded-xl shadow-lg flex flex-col flex-grow min-h-0">
+  <div className="bg-white rounded-xl shadow-lg flex flex-col flex-grow min-h-0">
       <div className="flex items-center p-4 border-b bg-slate-50 rounded-t-xl flex-shrink-0">
         <ChatIcon />
         <h2 className="text-xl font-semibold text-brand-blue ml-3 select-none">Chat with your Data</h2>
