@@ -5,9 +5,8 @@ body {
   overflow: hidden; /* prevent body scroll; internal panes scroll */
 }
 
-#root > * {
-  transform: scale(0.8);
-  transform-origin: top center;
+html {
+  font-size: 80%;
 }
 /* Custom scrollbar for better UX */
 *::-webkit-scrollbar { width: 10px; height:10px; }
