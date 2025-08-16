@@ -4,6 +4,11 @@ html, body, #root {
 body {
   overflow: hidden; /* prevent body scroll; internal panes scroll */
 }
+
+#root > * {
+  transform: scale(0.8);
+  transform-origin: top center;
+}
 /* Custom scrollbar for better UX */
 *::-webkit-scrollbar { width: 10px; height:10px; }
 *::-webkit-scrollbar-track { background: #e2e8f0; }
