@@ -64,7 +64,7 @@ export const extractFinanceDataFromImage = async (base64Image: string, existingC
     };
 
     const textPart = {
-        text: `Analyze the provided image of a receipt or bill. Extract the vendor's name, the transaction date, and all line items. For each item, identify its description, quantity, unit price, total price, and a suitable category. Use an existing category from the provided list in the schema description if possible, otherwise suggest a new one. Format the output as a JSON object that strictly follows the provided schema.`,
+        text: `Analyze the provided image of a receipt or bill. Extract the vendor's name, the transaction date, and ALL line items (not just the first). For each item, identify its description, quantity, unit price, total price, and a suitable category. There may be multiple items per bill—extract every item as a separate entry in the items array. Use an existing category from the provided list in the schema description if possible, otherwise suggest a new one. Format the output as a JSON object that strictly follows the provided schema. Do not omit any items. If you are unsure about a value, make your best guess based on the receipt.`,
     };
 
     try {
