@@ -13,6 +13,7 @@ import CategoryModal from './components/CategoryModal';
 import LoginPage from './components/LoginPage';
 import { subscribeToAuth, db } from './services/firebase';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import EditModal from './components/EditModal';
 
 type AppState = 'welcome' | 'running';
 
@@ -21,7 +22,7 @@ interface PendingItem {
     suggestedCategory: string;
 }
 
-const App = () => {
+const App: React.FC = () => {
     const [appState, setAppState] = useState<AppState>('welcome');
     const [authChecking, setAuthChecking] = useState(true);
     const [authLoading, setAuthLoading] = useState(false);
@@ -29,11 +30,20 @@ const App = () => {
     const [initialized, setInitialized] = useState(false); // has user completed first-time setup
     const [financeData, setFinanceData] = useState<FinanceEntry[]>([]);
     const [categories, setCategories] = useState<string[]>(['Uncategorized']);
-    const [userDataLoading, setUserDataLoading] = useState(false); // loading persisted user data
-    
+    const [userDataLoading, setUserDataLoading] = useState(true); // loading persisted user data
+    const [showingWelcome, setShowingWelcome] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [isChatLoading, setIsChatLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [editingEntry, setEditingEntry] = useState<FinanceEntry | null>(null);
+
+    // Reset states when auth checking starts
+    useEffect(() => {
+        if (authChecking) {
+            setShowingWelcome(false);
+            setUserDataLoading(true);
+        }
+    }, [authChecking]);
 
     const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
     const [pendingItem, setPendingItem] = useState<PendingItem | null>(null);
@@ -44,23 +54,38 @@ const App = () => {
     useEffect(() => {
         const unsub = subscribeToAuth(u => {
             const newUid = u?.uid || null;
+
+            const resetState = () => {
+                // First reset all data
+                setFinanceData([]);
+                setCategories(['Uncategorized']);
+                setChatMessages([]);
+                setPendingItem(null);
+                
+                // Reset app state
+                setAppState('welcome');
+                setInitialized(false);
+                
+                // Reset loading states in correct order
+                setShowingWelcome(false);
+                setUserDataLoading(false);
+                
+                // Set a small timeout to set showing welcome to true
+                setTimeout(() => {
+                    setShowingWelcome(true);
+                }, 50);
+            };
+
             // If switching accounts (or signing out), clear in-memory data to avoid leakage
             if (prevUidRef.current && prevUidRef.current !== newUid) {
-                setFinanceData([]);
-                setCategories(['Uncategorized']);
-                setChatMessages([]);
-                setPendingItem(null);
-                setAppState('welcome');
-                setInitialized(false);
+                resetState();
             }
+
             if (!newUid) { // signed out
-                setFinanceData([]);
-                setCategories(['Uncategorized']);
-                setChatMessages([]);
-                setPendingItem(null);
-                setAppState('welcome');
-                setInitialized(false);
+                resetState();
             }
+
+            // Update after state reset to ensure clean state
             prevUidRef.current = newUid;
             setUser(u);
             setAuthChecking(false);
@@ -78,7 +103,11 @@ const App = () => {
     // Load user persisted data on auth
     useEffect(() => {
         const load = async () => {
-            if (!user) { setUserDataLoading(false); return; }
+            if (!user) { 
+                setUserDataLoading(false);
+                setShowingWelcome(true);
+                return;
+            }
             setUserDataLoading(true);
             try {
                 const ref = doc(db, 'users', user.uid);
@@ -97,7 +126,14 @@ const App = () => {
                     setInitialized(false); // new user
                 }
             } finally {
-                setTimeout(() => setUserDataLoading(false), 120); // small delay to avoid flicker
+                // First set user data loading to false after a delay
+                setTimeout(() => {
+                    setUserDataLoading(false);
+                    // Then show the welcome/dashboard after another small delay
+                    setTimeout(() => {
+                        setShowingWelcome(true);
+                    }, 100);
+                }, 1000);
             }
         };
         load();
@@ -231,89 +267,130 @@ const App = () => {
             setIsChatLoading(false);
         }
     };
-    
-    if (authChecking) {
-        return <div className="h-screen flex items-center justify-center bg-slate-100"><div className="text-slate-600 animate-pulse">Checking session...</div></div>;
-    }
 
-    if (!user) {
-        return <LoginPage onLoggedIn={() => { /* state updates happen via listener */ }} loading={authLoading} setLoading={setAuthLoading} />;
-    }
-
-    if (userDataLoading) {
-        return <>
-            <Header user={user} onOpenProfile={() => setShowProfile(true)} />
-            <div className="flex-1 h-[calc(100vh-80px)] flex items-center justify-center bg-brand-secondary">
-                <div className="bg-white px-8 py-10 rounded-xl shadow-lg border border-slate-200 text-center animate-scaleIn">
-                    <div className="relative mx-auto mb-6 h-16 w-16">
-                        <div className="absolute inset-0 rounded-full border-4 border-brand-blue border-t-transparent animate-spin"></div>
-                        <div className="absolute inset-2 rounded-full border-4 border-brand-accent border-b-transparent animate-spin-slow"></div>
-                    </div>
-                    <h2 className="text-xl font-semibold text-brand-blue mb-2 select-none">Loading your workspace...</h2>
-                    <p className="text-sm text-slate-600 max-w-sm select-none">Retrieving your saved finance data securely. Please wait a moment.</p>
-                </div>
-            </div>
-        </>;
-    }
-
-    if (!initialized && appState === 'welcome') {
-        return <>
-            <Header user={user} onOpenProfile={() => setShowProfile(true)} />
-            <WelcomeScreen onStartFresh={handleStartFresh} onUpload={handleFileUpload} isLoading={isLoading} />
-        </>;
-    }
+    // Create a single source of truth for loading and visibility states
+    const isInitialLoading = authChecking || userDataLoading || !showingWelcome;
+    const shouldShowLoginPage = !isInitialLoading && !user;
+    const shouldShowWelcome = !isInitialLoading && user && !initialized && appState === 'welcome' && showingWelcome;
 
     return (
-        <div className="h-full bg-brand-secondary flex flex-col overflow-hidden">
-            {pendingItem && (
-                <CategoryModal 
-                    suggestedCategory={pendingItem.suggestedCategory}
-                    onApprove={handleCategoryApproval}
-                    onReject={handleCategoryRejection}
-                />
-            )}
-                        {showProfile && (
-                                <ProfileModal
-                                    user={user}
-                                    onClose={() => setShowProfile(false)}
-                                    onRecover={({ financeData: newData, categories: newCats }) => {
-                                        setFinanceData(newData);
-                                        setCategories(newCats.length ? newCats : ['Uncategorized']);
-                                    }}
-                                />
-                        )}
+        <div className="relative">
+            {/* Loading overlay - always present but conditionally visible */}
+            <div 
+                className={`fixed inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-slate-50 to-slate-100 transition-opacity duration-150 ${!isInitialLoading ? 'opacity-0 pointer-events-none' : 'opacity-100'}`} 
+                style={{ isolation: 'isolate', zIndex: 9999 }}
+            >
+                <div className="flex flex-col items-center max-w-md px-8 text-center">
+                    <div className="w-20 h-20 mb-8">
+                        <div className="h-20 w-20 rounded-full border-4 border-indigo-500/30 border-t-indigo-500 animate-spin-slow" />
+                    </div>
+                    <h2 className="text-2xl font-semibold text-slate-800 mb-3">
+                        Loading your Finance Data
+                    </h2>
+                    <p className="text-slate-600">
+                        Securely retrieving and processing your financial information. This may take a moment...
+                    </p>
+                </div>
+            </div>
+
+            {/* Main content */}
+            <div className={isInitialLoading ? 'hidden' : ''}>
+                {shouldShowLoginPage && (
+                    <LoginPage 
+                        onLoggedIn={() => {}} 
+                        loading={authLoading} 
+                        setLoading={setAuthLoading} 
+                    />
+                )}
+
+                {/* Welcome state */}
+                {shouldShowWelcome && (
+                    <div className="h-[100dvh] flex flex-col">
                         <Header user={user} onOpenProfile={() => setShowProfile(true)} />
-            <main className="flex-grow p-4 md:p-6 flex flex-col gap-6 overflow-hidden">
-                {error && (
-                    <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg relative flex items-center flex-shrink-0" role="alert">
-                         <ErrorIcon />
-                        <span className="block sm:inline select-none">{error}</span>
-                        <button onClick={() => setError(null)} className="absolute top-0 bottom-0 right-0 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-red-400 rounded-md">
-                            <span className="text-2xl text-red-500">×</span>
-                        </button>
+                        <div className="flex-1 flex items-center justify-center p-4 sm:p-6">
+                            <WelcomeScreen onStartFresh={handleStartFresh} onUpload={handleFileUpload} isLoading={isLoading} />
+                        </div>
                     </div>
                 )}
-                <div className="flex-grow flex flex-col lg:flex-row gap-6 min-h-0 overflow-hidden">
-                    {/* Left Column: Fixed width on large screens */}
-                    <div className="flex flex-col gap-6 lg:w-[430px] lg:flex-shrink-0 min-h-0 overflow-hidden">
-                         <ImageUploader onAnalyze={handleAnalyzeImage} isLoading={isLoading} />
-                         <ChatInterface messages={chatMessages} onSendMessage={handleSendMessage} isLoading={isChatLoading} />
-                    </div>
-                    {/* Right Column: Takes remaining space and stretches vertically */}
-                    <div className="flex-grow relative min-h-0 flex flex-col overflow-hidden">
-                        {isLoading && !pendingItem && (
-                            <div className="absolute inset-0 bg-white bg-opacity-75 flex justify-center items-center rounded-xl z-20">
-                                <div className="text-center">
-                                    <div className="animate-spin rounded-full h-12 w-12 border-b-4 border-brand-blue mx-auto"></div>
-                                    <p className="mt-4 text-brand-blue font-semibold select-none">Gemini is thinking...</p>
-                                    <p className="text-sm text-slate-600 select-none">Extracting data & categories...</p>
+
+                {/* Main app state */}
+                {!shouldShowWelcome && !shouldShowLoginPage && !isInitialLoading && (
+                    <div className="h-[100dvh] flex flex-col text-slate-800 overflow-hidden">
+                        <Header user={user} onOpenProfile={() => setShowProfile(true)} />
+                        <main className="flex-1 min-h-0 px-2 sm:px-4 py-3 sm:py-4">
+                            {error && (
+                                <div className="w-full pb-4">
+                                    <div className="relative rounded-xl border border-red-300/50 bg-red-50 px-4 py-3 text-sm flex items-start gap-2 shadow-soft">
+                                        <ErrorIcon />
+                                        <div className="flex-1">{error}</div>
+                                        <button onClick={() => setError(null)} className="ml-2 text-red-500 hover:text-red-600">×</button>
+                                    </div>
+                                </div>
+                            )}
+                            <div className="w-full max-w-[98%] mx-auto grid gap-4 sm:gap-6 lg:grid-cols-[minmax(300px,350px)_1fr] h-[calc(100%-1rem)] overflow-hidden">
+                                <div className="flex flex-col gap-4 sm:gap-6 min-h-0 overflow-hidden">
+                                    <div className="flex-none">
+                                        <ImageUploader onAnalyze={handleAnalyzeImage} isLoading={isLoading} />
+                                    </div>
+                                    <div className="flex-1 min-h-0 overflow-hidden">
+                                        <ChatInterface messages={chatMessages} onSendMessage={handleSendMessage} isLoading={isChatLoading} />
+                                    </div>
+                                </div>
+                                <div className="min-h-0 flex flex-col relative overflow-hidden rounded-xl">
+                                    {isLoading && (
+                                        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center backdrop-blur-sm bg-white/70 rounded-2xl animate-fade-in pointer-events-none">
+                                            <div className="h-12 w-12 rounded-full border-4 border-indigo-500/30 border-t-indigo-500 animate-spin" />
+                                            <p className="mt-4 text-sm font-medium text-slate-600">Extracting data…</p>
+                                        </div>
+                                    )}
+                                    <div className="flex-1 min-h-0 overflow-hidden">
+                                        <DataTable 
+                                            data={financeData} 
+                                            categories={categories} 
+                                            onUpdate={handleUpdateEntry} 
+                                            onDelete={handleDeleteEntry}
+                                            onEdit={setEditingEntry}
+                                        />
+                                    </div>
                                 </div>
                             </div>
+                        </main>
+
+                        {/* Modals */}
+                        {pendingItem && (
+                            <CategoryModal
+                                suggestedCategory={pendingItem.suggestedCategory}
+                                onApprove={handleCategoryApproval}
+                                onReject={handleCategoryRejection}
+                            />
                         )}
-                        <DataTable data={financeData} categories={categories} onUpdate={handleUpdateEntry} onDelete={handleDeleteEntry} />
+                        {showProfile && (
+                            <ProfileModal
+                                user={user}
+                                onClose={() => setShowProfile(false)}
+                                onRecover={({ financeData: newData, categories: newCats }) => {
+                                    setFinanceData(newData);
+                                    setCategories(newCats.length ? newCats : ['Uncategorized']);
+                                }}
+                            />
+                        )}
                     </div>
-                </div>
-            </main>
+                )}
+            </div>
+            {editingEntry && (
+                <EditModal
+                    entry={editingEntry}
+                    onClose={() => setEditingEntry(null)}
+                    onUpdate={(updatedEntry) => {
+                        handleUpdateEntry(updatedEntry);
+                        setEditingEntry(null);
+                    }}
+                    onDelete={(id) => {
+                        handleDeleteEntry(id);
+                        setEditingEntry(null);
+                    }}
+                />
+            )}
         </div>
     );
 };

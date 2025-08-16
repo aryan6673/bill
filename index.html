@@ -12,13 +12,26 @@
         theme: {
           extend: {
             colors: {
-              'brand-blue': '#003366',
+              'brand-blue': '#0F4C81',
               'brand-secondary': '#e0f2fe',
-              'brand-accent': '#facc15',
+              'brand-accent': '#facc15'
             },
-          },
-        },
+            boxShadow: {
+              'soft': '0 2px 4px -2px rgba(0,0,0,0.06),0 4px 12px -2px rgba(0,0,0,0.05)',
+              'focus-ring': '0 0 0 3px rgba(99,102,241,0.35)'
+            },
+            animation: {
+              'fade-in': 'fadeIn .4s ease-out',
+              'scale-in': 'scaleIn .35s cubic-bezier(.16,.6,.3,1)'
+            }
+          }
+        }
       }
+    </script>
+    <script>
+      // Force light mode by removing dark mode classes and storage
+      document.documentElement.classList.remove('dark');
+      localStorage.removeItem('theme');
     </script>
     <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
   <script type="importmap">
@@ -33,7 +46,7 @@
 </script>
 <link rel="stylesheet" href="/index.css">
 </head>
-  <body class="bg-slate-50">
+  <body class="bg-gradient-to-br from-[#f1f5f9] to-[#e2e8f0] transition-colors duration-500">
     <div id="root"></div>
     <script type="module" src="/index.tsx"></script>
   </body>

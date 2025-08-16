@@ -30,12 +30,12 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ messages, onSendMessage, 
   };
 
   return (
-  <div className="bg-white rounded-xl shadow-lg flex flex-col flex-grow min-h-0">
-      <div className="flex items-center p-4 border-b bg-slate-50 rounded-t-xl flex-shrink-0">
+  <div className="panel flex flex-col h-full min-h-0 p-0 overflow-hidden">
+      <div className="flex items-center px-5 py-4 border-b border-slate-200 bg-slate-50 rounded-t-xl flex-shrink-0">
         <ChatIcon />
         <h2 className="text-xl font-semibold text-brand-blue ml-3 select-none">Chat with your Data</h2>
       </div>
-      <div className="flex-1 p-4 overflow-y-auto bg-slate-100">
+  <div className="flex-1 p-4 overflow-y-auto bg-slate-100 custom-scroll">
         {messages.length === 0 && !isLoading && (
             <div className="text-center text-slate-500 pt-10">
                 <p className="font-semibold select-none">Ask questions about your data.</p>
@@ -44,7 +44,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ messages, onSendMessage, 
         )}
         {messages.map((msg, index) => (
           <div key={index} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} mb-3`}>
-            <div className={`rounded-lg px-4 py-2 max-w-xs lg:max-w-md shadow-sm ${msg.role === 'user' ? 'bg-brand-blue text-white' : 'bg-white text-slate-800'}`}>
+            <div className={`rounded-lg px-4 py-2 max-w-xs lg:max-w-md shadow-sm ${msg.role === 'user' ? 'bg-gradient-to-r from-indigo-600 to-sky-600 text-white' : 'bg-white text-slate-800'}`}>
               <p className="whitespace-pre-wrap">{msg.text}</p>
             </div>
           </div>
@@ -60,18 +60,18 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ messages, onSendMessage, 
         )}
         <div ref={messagesEndRef} />
       </div>
-      <div className="p-4 border-t bg-slate-50 rounded-b-xl flex-shrink-0">
+  <div className="p-4 border-t border-slate-200 bg-slate-50 rounded-b-xl flex-shrink-0">
         <form onSubmit={handleSubmit} className="flex items-center space-x-2">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask a question..."
-            className="flex-1 p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-brand-accent focus:outline-none transition-shadow"
+            className="flex-1 p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-brand-accent focus:outline-none transition-shadow bg-white text-slate-800 placeholder:text-slate-400"
             disabled={isLoading}
             aria-label="Chat input"
           />
-          <button type="submit" disabled={isLoading || !input.trim()} className="bg-brand-blue hover:bg-sky-900 text-white p-2.5 rounded-lg disabled:bg-slate-400 disabled:cursor-not-allowed transition-colors flex items-center justify-center aspect-square focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-accent">
+          <button type="submit" disabled={isLoading || !input.trim()} className="bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white p-2.5 rounded-lg disabled:bg-slate-400 disabled:cursor-not-allowed transition-colors flex items-center justify-center aspect-square focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-accent">
             {isLoading ? <Spinner/> : <SendIcon />}
           </button>
         </form>

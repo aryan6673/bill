@@ -65,7 +65,7 @@ const ImageUploader: React.FC<ImageUploaderProps> = ({ onAnalyze, isLoading }) =
     };
 
     return (
-        <div className="bg-white p-4 rounded-xl shadow-lg w-full flex-shrink-0">
+    <div className="panel w-full flex-shrink-0">
             <h2 className="text-lg font-semibold text-brand-blue mb-3 select-none">Upload a Bill or Receipt</h2>
             <div 
                 className="border-2 border-dashed border-slate-300 rounded-lg p-4 text-center cursor-pointer hover:border-brand-blue transition-all focus:outline-none focus:ring-2 focus:ring-brand-accent"
