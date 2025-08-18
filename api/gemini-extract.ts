@@ -183,19 +183,108 @@ This is for a financial tracking app. Respond ONLY with a JSON object that follo
         console.log("Recovered vendor name:", parsed.vendor);
       }
       
-      // If entries are missing, try to recover from 'items'
+      // If entries are missing, try to recover from 'items' / alternate shapes / raw text / second model attempt
       if (!Array.isArray(parsed.entries) || parsed.entries.length === 0) {
-        console.warn("Entries array is missing or empty. Attempting to recover from 'items' array.");
-        if (Array.isArray(parsed.items) && parsed.items.length > 0) {
-            parsed.entries = parsed.items.map((item: any) => ({
-                description: item.itemDescription || item.description || 'Unknown item',
-                amount: typeof item.totalPrice === 'number' ? item.totalPrice : (typeof item.amount === 'number' ? item.amount : 0),
-                category: item.categorySuggestion || item.category || 'Uncategorized',
-                date: parsed.date || new Date().toISOString().slice(0,10),
-                type: 'expense'
-            }));
+        console.warn("Entries array is missing or empty. Attempting recovery strategies.");
+
+        // 1. Items array mapping
+        if ((!parsed.entries || parsed.entries.length === 0) && Array.isArray(parsed.items) && parsed.items.length > 0) {
+          parsed.entries = parsed.items.map((item: any) => ({
+            description: item.itemDescription || item.description || item.name || item.title || 'Unknown item',
+            amount: typeof item.totalPrice === 'number' ? item.totalPrice : (typeof item.amount === 'number' ? item.amount : (typeof item.price === 'number' ? item.price : 0)),
+            category: item.categorySuggestion || item.category || item.group || 'Uncategorized',
+            date: parsed.date || new Date().toISOString().slice(0,10),
+            type: 'expense'
+          }));
+          if (parsed.entries.length) {
             parsed.message = `Recovered ${parsed.entries.length} entries from 'items' array.`;
-            console.log(`Successfully recovered ${parsed.entries.length} items.`);
+            console.log(`Recovered ${parsed.entries.length} from items[]`);
+          }
+        }
+
+        // 2. Common alternative key: lineItems
+        if ((!parsed.entries || parsed.entries.length === 0) && Array.isArray(parsed.lineItems) && parsed.lineItems.length > 0) {
+          parsed.entries = parsed.lineItems.map((li: any) => ({
+            description: li.description || li.item || li.name || 'Unknown item',
+            amount: typeof li.total === 'number' ? li.total : (typeof li.amount === 'number' ? li.amount : (typeof li.price === 'number' ? li.price : 0)),
+            category: li.category || li.categorySuggestion || 'Uncategorized',
+            date: parsed.date || new Date().toISOString().slice(0,10),
+            type: 'expense'
+          }));
+          if (parsed.entries.length) {
+            parsed.message = `Recovered ${parsed.entries.length} entries from 'lineItems'.`;
+            console.log(`Recovered ${parsed.entries.length} from lineItems[]`);
+          }
+        }
+
+        // 3. Regex salvage from any raw text we have (raw already captured)
+        if ((!parsed.entries || parsed.entries.length === 0) && typeof raw === 'string' && raw.length > 0) {
+          const salvage: any[] = [];
+          const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+          const skipWords = /(subtotal|total|tax|vat|change|cash|amount due|grand total|balance)/i;
+          for (const line of lines) {
+            if (skipWords.test(line)) continue;
+            // Match patterns like "Item Name .... 12.34" or "Item Name 12.34"
+            const m = line.match(/^(.{3,}?)\s+([0-9]+(?:\.[0-9]{1,2})?)$/);
+            if (m) {
+              const desc = m[1].replace(/\s{2,}/g, ' ').trim();
+              const amt = parseFloat(m[2]);
+              if (desc && !isNaN(amt) && amt > 0) {
+                // Avoid duplicates
+                if (!salvage.find(e => e.description === desc && e.amount === amt)) {
+                  salvage.push({ description: desc, amount: amt, category: 'Uncategorized', date: parsed.date || new Date().toISOString().slice(0,10), type: 'expense' });
+                }
+              }
+            }
+          }
+          if (salvage.length > 0) {
+            parsed.entries = salvage;
+            parsed.message = `Salvaged ${salvage.length} line items via regex from raw text.`;
+            console.log(`Regex-salvaged ${salvage.length} entries.`);
+          }
+        }
+
+        // 4. Second model attempt (only if still empty) with a simplified, stricter prompt
+        if ((!parsed.entries || parsed.entries.length === 0)) {
+          try {
+            console.log("Attempting second model call for recovery...");
+            const retryPrompt = `You failed previously to list line items. Return ONLY JSON. If receipt has multiple items, list them individually. If only a total is visible, create one entry with description \"Receipt Total\" and the total amount. Required JSON schema: { vendor: string, date: YYYY-MM-DD, entries: [ { description: string, amount: number, category: string, date: YYYY-MM-DD, type: \"expense\" } ] }. Vendor (business/store) must never be empty.`;
+            const retryResult = await genAI.models.generateContent({
+              model: 'gemini-1.5-flash',
+              contents: {
+                parts: [
+                  { text: retryPrompt },
+                  { inlineData: { data: cleaned, mimeType: 'image/jpeg' } }
+                ]
+              }
+            });
+            const retryRaw = collectText(retryResult);
+            console.log("Second attempt raw:", retryRaw.substring(0,200)+"...");
+            if (retryRaw) {
+              let retryParsed: any = null;
+              try { retryParsed = JSON.parse(retryRaw); } catch {
+                const cleanedRetry = sanitizeModelJson(retryRaw);
+                if (cleanedRetry) {
+                  try { retryParsed = JSON.parse(cleanedRetry); } catch {}
+                }
+              }
+              if (retryParsed && Array.isArray(retryParsed.entries) && retryParsed.entries.length > 0) {
+                parsed.entries = retryParsed.entries.map((e: any) => ({
+                  description: e.description || e.itemDescription || 'Unknown item',
+                  amount: typeof e.amount === 'number' ? e.amount : (typeof e.totalPrice === 'number' ? e.totalPrice : 0),
+                  category: e.category || e.categorySuggestion || 'Uncategorized',
+                  date: retryParsed.date || parsed.date || new Date().toISOString().slice(0,10),
+                  type: 'expense'
+                }));
+                parsed.vendor = parsed.vendor || retryParsed.vendor || retryParsed.storeName || 'Unknown Vendor';
+                parsed.date = retryParsed.date || parsed.date;
+                parsed.message = `Recovered ${parsed.entries.length} entries after second attempt.`;
+                console.log(`Second attempt succeeded with ${parsed.entries.length} entries.`);
+              }
+            }
+          } catch (recoveryErr) {
+            console.warn("Second attempt failed:", recoveryErr);
+          }
         }
       }
 
