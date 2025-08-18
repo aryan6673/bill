@@ -46,6 +46,14 @@ export default async function handler(req: any, res: any) {
         properties: {
           success: { type: Type.BOOLEAN },
           message: { type: Type.STRING },
+          vendor: { 
+            type: Type.STRING,
+            description: "The name of the store or business from the receipt"
+          },
+          date: {
+            type: Type.STRING,
+            description: "The date on the receipt in YYYY-MM-DD format"
+          },
           categories: {
             type: Type.ARRAY,
             items: { type: Type.STRING }
@@ -67,17 +75,22 @@ export default async function handler(req: any, res: any) {
         }
       };
       
-      const prompt = `EXTRACT ALL FINANCIAL LINE ITEMS from this receipt image.
+      const prompt = `EXTRACT RECEIPT DETAILS from this image.
 
-Your job is to extract each individual purchase item with its cost from the receipt.
+Your job is to extract:
+1. STORE/VENDOR NAME (very important!)
+2. Receipt date
+3. All individual purchase items with costs
+
 This is for a financial tracking app, so accuracy is critical.
-
 User already has categories: ${categories.join(', ') || 'None'}.
 
 FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
 {
   "success": true,
   "message": "Extracted X items from receipt",
+  "vendor": "STORE NAME", 
+  "date": "YYYY-MM-DD",
   "entries": [
     {
       "description": "Brief item description",
@@ -184,6 +197,12 @@ FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
         console.error("No entries array or empty entries:", parsed);
         // Try to recover useful data from common alternate shapes
         let recoveredEntries = [];
+        
+        // Ensure vendor is captured
+        const vendor = parsed.vendor || parsed.storeName || parsed.store || parsed.business || '';
+        if (vendor && !parsed.vendor) {
+          parsed.vendor = vendor;
+        }
         
         // Try items array (older format)
         if (Array.isArray(parsed.items)) {
