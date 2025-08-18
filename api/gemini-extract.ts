@@ -50,6 +50,15 @@ export default async function handler(req: any, res: any) {
             type: Type.STRING,
             description: "The name of the store or business from the receipt"
           },
+          vendorConfidence: {
+            type: Type.NUMBER,
+            description: "0-1 confidence score for the vendor name (model self-assessed)"
+          },
+          vendorCandidates: {
+            type: Type.ARRAY,
+            description: "Alternate possible vendor names ranked best to worst",
+            items: { type: Type.STRING }
+          },
           date: {
             type: Type.STRING,
             description: "The date on the receipt in YYYY-MM-DD format"
@@ -77,17 +86,20 @@ export default async function handler(req: any, res: any) {
       
       const prompt = `EXTRACT ALL FINANCIAL DETAILS from this receipt image.
 
-Your job is to extract the following information with perfect accuracy:
-1. STORE/VENDOR NAME: The name of the business (e.g., "Walmart", "Starbucks"). This is the top priority.
-2. DATE: The date of the transaction in YYYY-MM-DD format.
-3. LINE ITEMS: Every single item purchased. For each item, provide:
-    - 'description': The name of the item.
-    - 'amount': The total price for that item.
-    - 'category': A suggested category. Use one from this list if possible: ${categories.join(', ') || 'None'}.
-    - 'date': The transaction date, repeated for each item.
-    - 'type': Should always be 'expense'.
+PRIORITY 1: VENDOR (STORE / BUSINESS NAME)
+Usually appears at the very top, often in ALL CAPS, may include suffixes: MART, STORE, SUPERMARKET, PHARMACY, CAFE, BAKERY, RESTAURANT, LLC, LTD, PVT, PTE, LIMITED. Avoid generic words like RECEIPT, INVOICE, TAX, TOTAL.
+If multiple candidates, pick the most brand-like string (shorter, capitalized, contains business keyword) but also return a ranked list in vendorCandidates and a 0-1 vendorConfidence. If uncertain, STILL provide your best probable vendor (be slightly biased toward the first prominent uppercase line that looks like a name). Never leave vendor empty.
 
-This is for a financial tracking app. Respond ONLY with a JSON object that follows the schema. Ensure the 'vendor' field is present and not empty. The 'entries' array must contain all items from the receipt.`;
+PRIORITY 2: DATE in YYYY-MM-DD (infer if needed).
+
+PRIORITY 3: LINE ITEMS: List EVERY purchased item. For each item:
+  description: concise name
+  amount: total line price (after quantity * unit if shown)
+  category: choose from [${categories.join(', ') || 'None'}] if a good match else propose a concise new one
+  date: repeat overall date
+  type: always "expense"
+
+Respond ONLY with JSON following the schema. Include vendorConfidence (0-1) and vendorCandidates (array) even if you are confident.`;
 
       // First try schema enforcement approach
       let result;
@@ -176,12 +188,52 @@ This is for a financial tracking app. Respond ONLY with a JSON object that follo
       // Log the raw response for debugging intermittent issues
       console.log("Full raw response from Gemini:", raw);
 
-      // Explicitly ensure vendor is present
+      // Explicitly ensure vendor is present, collect candidates + confidence if provided
+      const suppliedCandidates: string[] = Array.isArray(parsed.vendorCandidates) ? parsed.vendorCandidates.filter((v: any) => typeof v === 'string') : [];
+      if (typeof parsed.vendorConfidence !== 'number') parsed.vendorConfidence = undefined;
       if (!parsed.vendor || typeof parsed.vendor !== 'string' || parsed.vendor.trim() === '') {
-        // Try to recover vendor from multiple possible fields
-        parsed.vendor = parsed.storeName || parsed.merchantName || parsed.store || parsed.business || parsed.shop || "Unknown Vendor";
-        console.log("Recovered vendor name:", parsed.vendor);
+        parsed.vendor = parsed.storeName || parsed.merchantName || parsed.store || parsed.business || parsed.shop || '';
       }
+      // Heuristic vendor inference from raw text if still missing or very generic
+      if (!parsed.vendor || /unknown/i.test(parsed.vendor)) {
+        const heur = inferVendorFromRaw(raw);
+        if (heur.vendor) {
+          parsed.vendor = heur.vendor;
+          parsed.vendorConfidence = heur.confidence;
+          parsed.vendorCandidates = Array.from(new Set([heur.vendor, ...heur.candidates, ...suppliedCandidates]));
+          console.log('Heuristic vendor inference applied:', heur);
+        }
+      }
+      // If still no vendor, attempt a focused vendor-only model call
+      if (!parsed.vendor || !parsed.vendor.trim()) {
+        try {
+          console.log('Attempting focused vendor-only extraction');
+          const vendorPrompt = `You will extract ONLY the probable business/merchant/store name from the receipt image. Return JSON: {"vendor": string, "vendorConfidence": number (0-1), "vendorCandidates": string[]}. Prefer the top-most large uppercase brand-like line. Exclude words like RECEIPT, INVOICE, TAX, TOTAL. Always produce a vendor guess.`;
+          const vendorResult = await genAI.models.generateContent({
+            model: 'gemini-1.5-flash',
+            contents: { parts: [ { text: vendorPrompt }, { inlineData: { data: cleaned, mimeType: 'image/jpeg' } } ] }
+          });
+          const vendorRaw = collectText(vendorResult);
+            let vendorParsed: any = null;
+            try { vendorParsed = JSON.parse(vendorRaw); } catch { const cleanedV = sanitizeModelJson(vendorRaw); if (cleanedV) { try { vendorParsed = JSON.parse(cleanedV); } catch {} } }
+            if (vendorParsed && vendorParsed.vendor) {
+              parsed.vendor = parsed.vendor || vendorParsed.vendor;
+              if (typeof vendorParsed.vendorConfidence === 'number') parsed.vendorConfidence = vendorParsed.vendorConfidence;
+              if (Array.isArray(vendorParsed.vendorCandidates)) {
+                parsed.vendorCandidates = Array.from(new Set([...(parsed.vendorCandidates||[]), ...vendorParsed.vendorCandidates]));
+              }
+            }
+        } catch (ve) {
+          console.warn('Focused vendor attempt failed:', ve);
+        }
+      }
+      // Final fallback if still missing
+      if (!parsed.vendor || !parsed.vendor.trim()) {
+        parsed.vendor = 'Unknown Vendor';
+        if (!parsed.vendorCandidates) parsed.vendorCandidates = [];
+      }
+      if (!parsed.vendorCandidates) parsed.vendorCandidates = [parsed.vendor];
+      if (parsed.vendorConfidence == null) parsed.vendorConfidence = parsed.vendor && parsed.vendor !== 'Unknown Vendor' ? 0.6 : 0.0;
       
       // If entries are missing, try to recover from 'items' / alternate shapes / raw text / second model attempt
       if (!Array.isArray(parsed.entries) || parsed.entries.length === 0) {
@@ -311,10 +363,10 @@ This is for a financial tracking app. Respond ONLY with a JSON object that follo
     
     parsed.categories = Array.from(new Set([...(parsed.categories || []), ...parsed.entries.map(e => e.category)]));
     
-    // Final check to ensure vendor is set
-    if (!parsed.vendor) {
-      parsed.vendor = "Unknown Vendor";
-    }
+  // Final check to ensure vendor & auxiliary fields are set
+  if (!parsed.vendor) parsed.vendor = 'Unknown Vendor';
+  if (!Array.isArray(parsed.vendorCandidates)) parsed.vendorCandidates = [parsed.vendor];
+  if (typeof parsed.vendorConfidence !== 'number') parsed.vendorConfidence = parsed.vendor === 'Unknown Vendor' ? 0 : 0.5;
     
     res.status(200).json(parsed);
     } catch (err: any) {
@@ -373,4 +425,32 @@ function sanitizeModelJson(raw: string): string | null {
   const end = cleaned.lastIndexOf('}');
   if (start === -1 || end === -1 || end <= start) return null;
   return cleaned.slice(start, end + 1);
+}
+
+// Heuristic vendor inference from raw model text
+function inferVendorFromRaw(raw: string): { vendor?: string; candidates: string[]; confidence: number } {
+  if (!raw) return { candidates: [], confidence: 0 };
+  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 1).slice(0, 40);
+  const businessKeywords = /(mart|store|supermarket|pharmacy|pharm|cafe|coffee|bakery|restaurant|foods?|fashion|electronics|hardware|market|traders|trading|bazaar|general|department|hyper|mini|retail|llc|ltd|pvt|pte|limited|inc\.?|co\.?|company)/i;
+  const exclude = /(receipt|invoice|tax|total|cash|change|amount due|balance|thank|gst|vat|bill)/i;
+  interface Scored { line: string; score: number }
+  const scored: Scored[] = [];
+  lines.forEach((line, idx) => {
+    if (exclude.test(line)) return;
+    if (line.length < 2 || line.length > 60) return;
+    const upperRatio = line.replace(/[^A-Z]/g,'').length / line.replace(/[^A-Za-z]/g,'').length || 0;
+    let score = 0;
+    if (idx <= 3) score += 2; // early lines
+    if (upperRatio > 0.6) score += 2;
+    if (businessKeywords.test(line)) score += 3;
+    if (/\b(LLC|LTD|PVT|PTE|INC|CO)\b/.test(line)) score += 1.5;
+    if (/\d{3,}/.test(line)) score -= 1.5; // many digits less likely (might be phone)
+    if (line.split(' ').length <= 6) score += 0.5; // concise brand-like
+    // penalize if mostly numbers or punctuation
+    if (/^[\d#\- ]+$/.test(line)) score -= 3;
+    if (score > 0) scored.push({ line, score });
+  });
+  scored.sort((a,b)=> b.score - a.score);
+  const candidates = scored.map(s => s.line).slice(0,5);
+  return { vendor: candidates[0], candidates, confidence: scored[0]?.score ? Math.min(1, scored[0].score / 7) : 0 };
 }
