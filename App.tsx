@@ -175,11 +175,34 @@ const App: React.FC = () => {
         }
     };
     
-    const processExtractedData = (data: ExtractedData) => {
-        const newItems = data.items.map(item => ({
-             entry: {
-                date: data.date || 'N/A',
-                vendor: data.vendor || 'N/A',
+    const processExtractedData = (data: ExtractedData | any) => {
+        if (!data) {
+            setError('No data returned from extraction.');
+            return;
+        }
+        // Support both legacy shape (vendor/date/items[]) and new serverless shape (success/message/entries[])
+        let vendor = (data as any).vendor || 'N/A';
+        let date = (data as any).date || new Date().toISOString().slice(0,10);
+
+        let rawItems: any[] = Array.isArray((data as any).items) ? (data as any).items : [];
+        if (rawItems.length === 0 && Array.isArray((data as any).entries)) {
+            // Transform entries -> items
+            rawItems = (data as any).entries.map((e: any) => ({
+                itemDescription: e.itemDescription || e.description || e.item || 'Item',
+                quantity: typeof e.quantity === 'number' ? e.quantity : 1,
+                unitPrice: typeof e.unitPrice === 'number' ? e.unitPrice : (typeof e.amount === 'number' ? e.amount : (typeof e.totalPrice === 'number' && e.quantity ? e.totalPrice / e.quantity : 0)),
+                totalPrice: typeof e.totalPrice === 'number' ? e.totalPrice : (typeof e.amount === 'number' ? e.amount : 0),
+                categorySuggestion: e.categorySuggestion || e.category || 'Uncategorized'
+            }));
+        }
+        if (!Array.isArray(rawItems) || rawItems.length === 0) {
+            setError('No line items found in the extracted result.');
+            return;
+        }
+        const newItems = rawItems.map(item => ({
+            entry: {
+                date: date,
+                vendor: vendor,
                 item: item.itemDescription || 'N/A',
                 quantity: typeof item.quantity === 'number' ? item.quantity : 0,
                 unitPrice: typeof item.unitPrice === 'number' ? item.unitPrice : 0,
@@ -188,8 +211,8 @@ const App: React.FC = () => {
             suggestedCategory: item.categorySuggestion || 'Uncategorized'
         }));
         
-        const itemsWithExistingCategory = newItems.filter(i => categories.includes(i.suggestedCategory));
-        const itemsWithNewCategory = newItems.filter(i => !categories.includes(i.suggestedCategory));
+    const itemsWithExistingCategory = newItems.filter(i => categories.includes(i.suggestedCategory));
+    const itemsWithNewCategory = newItems.filter(i => !categories.includes(i.suggestedCategory));
         
         // Add all items that have a known category right away
         const newEntries: FinanceEntry[] = itemsWithExistingCategory.map((item, index) => ({
