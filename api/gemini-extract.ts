@@ -75,46 +75,25 @@ export default async function handler(req: any, res: any) {
         }
       };
       
-      const prompt = `EXTRACT RECEIPT DETAILS from this image.
+      const prompt = `EXTRACT ALL FINANCIAL DETAILS from this receipt image.
 
-Your job is to extract:
-1. STORE/VENDOR NAME (very important!)
-2. Receipt date
-3. All individual purchase items with costs
+Your job is to extract the following information with perfect accuracy:
+1. STORE/VENDOR NAME: The name of the business (e.g., "Walmart", "Starbucks"). This is the top priority.
+2. DATE: The date of the transaction in YYYY-MM-DD format.
+3. LINE ITEMS: Every single item purchased. For each item, provide:
+    - 'description': The name of the item.
+    - 'amount': The total price for that item.
+    - 'category': A suggested category. Use one from this list if possible: ${categories.join(', ') || 'None'}.
+    - 'date': The transaction date, repeated for each item.
+    - 'type': Should always be 'expense'.
 
-This is for a financial tracking app, so accuracy is critical.
-User already has categories: ${categories.join(', ') || 'None'}.
-
-FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
-{
-  "success": true,
-  "message": "Extracted X items from receipt",
-  "vendor": "STORE NAME", 
-  "date": "YYYY-MM-DD",
-  "entries": [
-    {
-      "description": "Brief item description",
-      "amount": 99.99, 
-      "category": "Best category match",
-      "date": "YYYY-MM-DD",
-      "type": "expense"
-    },
-    {
-      "description": "Second item",
-      "amount": 10.99,
-      "category": "Category2",
-      "date": "YYYY-MM-DD",
-      "type": "expense"
-    }
-  ],
-  "categories": ["All", "Used", "Categories"]
-}`;
+This is for a financial tracking app. Respond ONLY with a JSON object that follows the schema. Ensure the 'vendor' field is present and not empty. The 'entries' array must contain all items from the receipt.`;
 
       // First try schema enforcement approach
       let result;
       try {
         result = await genAI.models.generateContent({
-          model: 'gemini-2.5-flash', 
+          model: 'gemini-1.5-flash', 
           contents: { 
             parts: [
               { text: prompt },
@@ -130,10 +109,10 @@ FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
         console.log("Schema-based call failed, trying plain text mode", err);
         // If schema enforcement fails, try plain text mode as fallback
         result = await genAI.models.generateContent({
-          model: 'gemini-2.5-flash',
+          model: 'gemini-1.5-flash',
           contents: { 
             parts: [
-              { text: prompt + "\n\nIMPORTANT: RESPOND WITH JSON ONLY." },
+              { text: prompt + "\n\nIMPORTANT: RESPOND WITH JSON ONLY. INCLUDE VENDOR NAME AND ALL LINE ITEMS." },
               { inlineData: { data: cleaned, mimeType: 'image/jpeg' } }
             ]
           }
@@ -154,10 +133,10 @@ FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
           console.error("Direct parse failed:", parseError);
           
           // Try to find and extract JSON
-          const cleaned = sanitizeModelJson(raw);
-          if (cleaned) {
-            console.log("Cleaned JSON:", cleaned.substring(0, 200) + "...");
-            parsed = JSON.parse(cleaned);
+          const cleanedJson = sanitizeModelJson(raw);
+          if (cleanedJson) {
+            console.log("Cleaned JSON:", cleanedJson.substring(0, 200) + "...");
+            parsed = JSON.parse(cleanedJson);
           } else {
             console.error("No valid JSON found in response");
             // Create simple response with diagnostic info
@@ -170,14 +149,14 @@ FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
           }
         }
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error("Text extraction/parse error:", e);
       parsed = { 
         success: false, 
         message: "Error processing model response: " + e.message,
         entries: []
       };
-    }      console.log("Raw response from model:", raw);
+    }
       
       if (!parsed) {
         console.error("JSON parse failed completely");
@@ -185,60 +164,65 @@ FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
           success: false,
           message: "Failed to parse model response as JSON",
           categories: categories,
-          entries: []
+          entries: [],
+          vendor: "Unknown Vendor" // Add explicit default vendor
         };
         res.status(200).json(fallbackResult);
         return;
       }
       
-      console.log("Parsed response structure:", JSON.stringify(parsed));
+      console.log("Parsed response structure:", JSON.stringify(parsed, null, 2));
       
+      // Explicitly ensure vendor is present
+      if (!parsed.vendor || typeof parsed.vendor !== 'string' || parsed.vendor.trim() === '') {
+        // Try to recover vendor from multiple possible fields
+        parsed.vendor = parsed.storeName || parsed.merchantName || parsed.store || parsed.business || parsed.shop || "Unknown Vendor";
+        console.log("Recovered vendor name:", parsed.vendor);
+      }
+      
+      // If entries are missing, try to recover from 'items'
       if (!Array.isArray(parsed.entries) || parsed.entries.length === 0) {
-        console.error("No entries array or empty entries:", parsed);
-        // Try to recover useful data from common alternate shapes
-        let recoveredEntries = [];
-        
-        // Ensure vendor is captured
-        const vendor = parsed.vendor || parsed.storeName || parsed.store || parsed.business || '';
-        if (vendor && !parsed.vendor) {
-          parsed.vendor = vendor;
-        }
-        
-        // Try items array (older format)
-        if (Array.isArray(parsed.items)) {
-          recoveredEntries = parsed.items.map((item: any) => ({
-            description: item.itemDescription || item.description || 'Unknown item',
-            amount: typeof item.totalPrice === 'number' ? item.totalPrice : 0,
-            category: item.categorySuggestion || item.category || 'Uncategorized',
-            date: parsed.date || new Date().toISOString().slice(0,10),
-            type: 'expense'
-          }));
-        }
-        
-        if (recoveredEntries.length > 0) {
-          parsed.entries = recoveredEntries;
-          parsed.success = true;
-          parsed.message = `Recovered ${recoveredEntries.length} entries from alternate format`;
-        } else {
-          // No items found in any format
-          res.status(200).json({
-            success: false,
-            message: "No entries found in model response. Try another receipt image.",
-            categories: categories,
-            entries: [],
-            debug: { parsedKeys: Object.keys(parsed) }
-          });
-          return;
+        console.warn("Entries array is missing or empty. Attempting to recover from 'items' array.");
+        if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+            parsed.entries = parsed.items.map((item: any) => ({
+                description: item.itemDescription || item.description || 'Unknown item',
+                amount: typeof item.totalPrice === 'number' ? item.totalPrice : (typeof item.amount === 'number' ? item.amount : 0),
+                category: item.categorySuggestion || item.category || 'Uncategorized',
+                date: parsed.date || new Date().toISOString().slice(0,10),
+                type: 'expense'
+            }));
+            parsed.message = `Recovered ${parsed.entries.length} entries from 'items' array.`;
         }
       }
+
+      if (!Array.isArray(parsed.entries) || parsed.entries.length === 0) {
+        console.error("No line items found after recovery attempt.");
+        res.status(200).json({
+          success: false,
+          message: "No line items found in the extracted result. Please try a different image.",
+          vendor: parsed.vendor || "Unknown Vendor",
+          entries: [],
+          categories: categories,
+          debug: { parsedKeys: Object.keys(parsed) }
+        });
+        return;
+      }
+
     parsed.entries = (parsed.entries || []).map((e: any): FinanceEntry => ({
       description: (e.description || '').trim(),
       category: ((e.category || 'Uncategorized').trim()) || 'Uncategorized',
       type: e.type === 'income' ? 'income' : 'expense',
       amount: typeof e.amount === 'number' ? e.amount : Number(e.amount) || 0,
-      date: (e.date || new Date().toISOString().slice(0, 10)).slice(0, 10)
-    })).filter((e: FinanceEntry) => e.description && !isNaN(e.amount));
+      date: (e.date || parsed.date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+    })).filter((e: FinanceEntry) => e.description && !isNaN(e.amount) && e.amount > 0);
+    
     parsed.categories = Array.from(new Set([...(parsed.categories || []), ...parsed.entries.map(e => e.category)]));
+    
+    // Final check to ensure vendor is set
+    if (!parsed.vendor) {
+      parsed.vendor = "Unknown Vendor";
+    }
+    
     res.status(200).json(parsed);
     } catch (err: any) {
       console.error('gemini-extract error', err);
@@ -247,7 +231,8 @@ FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
         success: false,
         message: err.message || "Unexpected error during extraction",
         categories: categories || [],
-        entries: []
+        entries: [],
+        vendor: "Error Processing Receipt" // Add default vendor on error
       });
     }
   } catch (err: any) {
@@ -257,7 +242,8 @@ FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
       error: err.message || 'Unexpected error',
       success: false,
       categories: [],
-      entries: []
+      entries: [],
+      vendor: "Server Error" // Add default vendor on server error
     });
   }
 }
@@ -287,8 +273,7 @@ function collectText(result: any): string {
 
 function sanitizeModelJson(raw: string): string | null {
   if (!raw) return null;
-  const cleaned = raw.replace(/```(?:json)?/gi, '```') // normalize fences
-    .replace(/```/g, '') // drop code fences
+  const cleaned = raw.replace(/```(?:json)?/gi, '') // normalize and remove fences
     .trim();
   // Find first { ... } block
   const start = cleaned.indexOf('{');
