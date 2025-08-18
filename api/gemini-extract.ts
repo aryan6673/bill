@@ -173,6 +173,9 @@ This is for a financial tracking app. Respond ONLY with a JSON object that follo
       
       console.log("Parsed response structure:", JSON.stringify(parsed, null, 2));
       
+      // Log the raw response for debugging intermittent issues
+      console.log("Full raw response from Gemini:", raw);
+
       // Explicitly ensure vendor is present
       if (!parsed.vendor || typeof parsed.vendor !== 'string' || parsed.vendor.trim() === '') {
         // Try to recover vendor from multiple possible fields
@@ -192,18 +195,19 @@ This is for a financial tracking app. Respond ONLY with a JSON object that follo
                 type: 'expense'
             }));
             parsed.message = `Recovered ${parsed.entries.length} entries from 'items' array.`;
+            console.log(`Successfully recovered ${parsed.entries.length} items.`);
         }
       }
 
       if (!Array.isArray(parsed.entries) || parsed.entries.length === 0) {
-        console.error("No line items found after recovery attempt.");
+        console.error("No line items found after all recovery attempts.");
         res.status(200).json({
           success: false,
-          message: "No line items found in the extracted result. Please try a different image.",
+          message: "No line items found in the extracted result. The image might be unclear or the receipt format is not supported. Please try a different image.",
           vendor: parsed.vendor || "Unknown Vendor",
           entries: [],
           categories: categories,
-          debug: { parsedKeys: Object.keys(parsed) }
+          debug: { parsedKeys: Object.keys(parsed), rawResponse: raw.substring(0, 500) }
         });
         return;
       }
