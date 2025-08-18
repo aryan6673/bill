@@ -1,15 +1,35 @@
 import { GoogleGenAI, Type, GenerateContentResponse } from "@google/genai";
 import { ExtractedData, FinanceEntry } from "../types";
 
+// Try multiple locations for the key (supports Vercel env + Vite prefix)
+// Only allow a client key when explicitly provided with VITE_ prefix (development convenience).
+// Non‑prefixed GEMINI_API_KEY should remain server-only and is NOT read here to avoid leaking it.
 const API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
 
-if (!API_KEY) {
-    throw new Error("VITE_GEMINI_API_KEY environment variable not set.");
-}
+// Lazily create client only if key exists (i.e. in local dev where you deliberately expose it)
+// In production you should omit VITE_GEMINI_API_KEY and instead rely on the serverless proxy endpoints.
+const ai = API_KEY ? new GoogleGenAI({ apiKey: API_KEY }) : null;
 
-const ai = new GoogleGenAI({ apiKey: API_KEY });
+const usingServerProxy = !API_KEY; // when no client key, we'll call our backend endpoints
 
 export const extractFinanceDataFromImage = async (base64Image: string, existingCategories: string[]): Promise<ExtractedData> => {
+    if (usingServerProxy) {
+        // Call serverless endpoint
+        const res = await fetch('/api/gemini-extract', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imageBase64: base64Image, categories: existingCategories })
+        });
+        if (!res.ok) {
+            const text = await res.text();
+            throw new Error(`Gemini extract failed (${res.status}): ${text}`);
+        }
+        const data = await res.json();
+        return data as ExtractedData;
+    }
+    if (!ai) {
+        throw new Error("Gemini client not initialized.");
+    }
     
     const schema = {
         type: Type.OBJECT,
@@ -68,7 +88,7 @@ export const extractFinanceDataFromImage = async (base64Image: string, existingC
     };
 
     try {
-        const response: GenerateContentResponse = await ai.models.generateContent({
+    const response: GenerateContentResponse = await ai.models.generateContent({
             model: 'gemini-2.5-flash',
             contents: { parts: [textPart, imagePart] },
             config: {
@@ -100,6 +120,23 @@ export const answerFromData = async (question: string, data: FinanceEntry[]): Pr
     
     if (data.length === 0) {
         return "There is no data to analyze. Please upload some bills first.";
+    }
+
+    if (usingServerProxy) {
+        const res = await fetch('/api/gemini-chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question, data })
+        });
+        if (!res.ok) {
+            const text = await res.text();
+            return `AI service error (${res.status}): ${text}`;
+        }
+        const out = await res.json();
+        return out.answer ?? 'No answer returned.';
+    }
+    if (!ai) {
+        return "AI not configured.";
     }
 
     const systemInstruction = `You are a helpful financial assistant for KVS Chhawla. Your task is to answer questions based *only* on the financial data provided in JSON format. Be concise and accurate. If you need to perform calculations like sums or averages, do so and present the result clearly. Do not make up information or answer questions outside the scope of the provided data. The data represents financial transactions.`;
