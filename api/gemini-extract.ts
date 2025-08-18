@@ -67,67 +67,150 @@ export default async function handler(req: any, res: any) {
         }
       };
       
-      const prompt = `You are a finance receipt extraction assistant. Analyze this receipt image.
+      const prompt = `EXTRACT ALL FINANCIAL LINE ITEMS from this receipt image.
+
+Your job is to extract each individual purchase item with its cost from the receipt.
+This is for a financial tracking app, so accuracy is critical.
+
 User already has categories: ${categories.join(', ') || 'None'}.
-Extract EVERY line item purchase. Generate JSON with this structure:
+
+FORMAT YOUR RESPONSE AS JSON ONLY with this structure:
 {
   "success": true,
-  "message": "Successfully extracted N items",
-  "categories": ["category1", "category2"], // All categories used or suggested 
+  "message": "Extracted X items from receipt",
   "entries": [
     {
-      "description": "Item description",
-      "amount": 123.45, // numeric value only
-      "category": "Most appropriate category",
-      "date": "YYYY-MM-DD", // Receipt date, same for all entries
-      "type": "expense" // Always "expense" for purchases
+      "description": "Brief item description",
+      "amount": 99.99, 
+      "category": "Best category match",
+      "date": "YYYY-MM-DD",
+      "type": "expense"
     },
-    // more entries...
-  ]
+    {
+      "description": "Second item",
+      "amount": 10.99,
+      "category": "Category2",
+      "date": "YYYY-MM-DD",
+      "type": "expense"
+    }
+  ],
+  "categories": ["All", "Used", "Categories"]
 }`;
 
-      const result = await genAI.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: { 
-          parts: [
-            { text: prompt },
-            { inlineData: { data: cleaned, mimeType: 'image/png' } }
-          ]
-        },
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: schema,
-        }
-      });
+      // First try schema enforcement approach
+      let result;
+      try {
+        result = await genAI.models.generateContent({
+          model: 'gemini-2.5-flash', 
+          contents: { 
+            parts: [
+              { text: prompt },
+              { inlineData: { data: cleaned, mimeType: 'image/jpeg' } }
+            ]
+          },
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: schema,
+          }
+        });
+      } catch (err) {
+        console.log("Schema-based call failed, trying plain text mode", err);
+        // If schema enforcement fails, try plain text mode as fallback
+        result = await genAI.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: { 
+            parts: [
+              { text: prompt + "\n\nIMPORTANT: RESPOND WITH JSON ONLY." },
+              { inlineData: { data: cleaned, mimeType: 'image/jpeg' } }
+            ]
+          }
+        });
+      }
       
       // Attempt to get response as structured JSON
       let parsed: any = null;
       let raw = '';
       
-      try {
-        raw = collectText(result);
-        if (raw) {
-          parsed = JSON.parse(raw);
-        }
-      } catch (e) {
-        console.error("Parse error:", e);
+    try {
+      raw = collectText(result);
+      console.log("Raw collected text:", raw.substring(0, 200) + "...");
+      if (raw) {
         try {
+          parsed = JSON.parse(raw);
+        } catch (parseError) {
+          console.error("Direct parse failed:", parseError);
+          
+          // Try to find and extract JSON
           const cleaned = sanitizeModelJson(raw);
-          if (cleaned) parsed = JSON.parse(cleaned);
-        } catch (e2) {
-          console.error("Second parse error:", e2);
+          if (cleaned) {
+            console.log("Cleaned JSON:", cleaned.substring(0, 200) + "...");
+            parsed = JSON.parse(cleaned);
+          } else {
+            console.error("No valid JSON found in response");
+            // Create simple response with diagnostic info
+            parsed = { 
+              success: false, 
+              message: "Could not parse response as JSON", 
+              entries: [],
+              raw: raw.substring(0, 500) + "..."
+            };
+          }
         }
       }
+    } catch (e) {
+      console.error("Text extraction/parse error:", e);
+      parsed = { 
+        success: false, 
+        message: "Error processing model response: " + e.message,
+        entries: []
+      };
+    }      console.log("Raw response from model:", raw);
       
-      if (!parsed || !Array.isArray(parsed.entries)) {
+      if (!parsed) {
+        console.error("JSON parse failed completely");
         const fallbackResult = {
           success: false,
-          message: "Failed to extract structured data",
+          message: "Failed to parse model response as JSON",
           categories: categories,
           entries: []
         };
-        res.status(200).json(fallbackResult); // Send valid but empty structure
+        res.status(200).json(fallbackResult);
         return;
+      }
+      
+      console.log("Parsed response structure:", JSON.stringify(parsed));
+      
+      if (!Array.isArray(parsed.entries) || parsed.entries.length === 0) {
+        console.error("No entries array or empty entries:", parsed);
+        // Try to recover useful data from common alternate shapes
+        let recoveredEntries = [];
+        
+        // Try items array (older format)
+        if (Array.isArray(parsed.items)) {
+          recoveredEntries = parsed.items.map((item: any) => ({
+            description: item.itemDescription || item.description || 'Unknown item',
+            amount: typeof item.totalPrice === 'number' ? item.totalPrice : 0,
+            category: item.categorySuggestion || item.category || 'Uncategorized',
+            date: parsed.date || new Date().toISOString().slice(0,10),
+            type: 'expense'
+          }));
+        }
+        
+        if (recoveredEntries.length > 0) {
+          parsed.entries = recoveredEntries;
+          parsed.success = true;
+          parsed.message = `Recovered ${recoveredEntries.length} entries from alternate format`;
+        } else {
+          // No items found in any format
+          res.status(200).json({
+            success: false,
+            message: "No entries found in model response. Try another receipt image.",
+            categories: categories,
+            entries: [],
+            debug: { parsedKeys: Object.keys(parsed) }
+          });
+          return;
+        }
       }
     parsed.entries = (parsed.entries || []).map((e: any): FinanceEntry => ({
       description: (e.description || '').trim(),
