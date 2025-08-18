@@ -38,26 +38,21 @@ export default async function handler(req: any, res: any) {
     const cleaned = imageBase64.replace(/^data:image\/[^;]+;base64,/, '');
     const genAI = new GoogleGenAI({ apiKey });
     const prompt = `You are a finance receipt extraction assistant.\n` +
-      `User already has categories: ${categories.join(', ') || 'None'}.\n` +
-      `Return ONLY a JSON object with shape: { success: boolean, message: string, categories: string[], entries: FinanceEntry[], suggestions: string[], rawText: string }\n` +
-      `FinanceEntry: { description: string, amount: number, category: string, date: string (YYYY-MM-DD), type: 'income' | 'expense' }.\n` +
-      `Infer category; if unknown create a reasonable one. Ensure date is ISO (YYYY-MM-DD).\n` +
-      `If total text contains no monetary data, return success=false and a helpful message.`;
+      `Existing categories: ${categories.join(', ') || 'None'}.\n` +
+      `Extract ALL line items. Respond ONLY with JSON, no markdown fences. Shape: {"success":boolean,"message":string,"categories":string[],"entries":[{"description":string,"amount":number,"category":string,"date":string,"type":"income"|"expense"}],"suggestions":string[],"rawText":string}.`;
     const result = await genAI.models.generateContent({
       model: 'gemini-2.5-flash',
-      contents: [
-        { role: 'user', parts: [ { text: prompt }, { inlineData: { data: cleaned, mimeType: 'image/png' } } ] }
-      ]
+      contents: [ { role: 'user', parts: [ { text: prompt }, { inlineData: { data: cleaned, mimeType: 'image/png' } } ] } ]
     });
-  // Align with usage in client geminiService where response.text returns JSON string
-  // @ts-ignore library typings variance
-  const text: string = typeof result.text === 'function' ? result.text() : (result as any).response?.text?.() || '';
-    const jsonText = extractFirstJson(text);
-    let parsed: ExtractedData;
-    try {
-      parsed = JSON.parse(jsonText);
-    } catch (e) {
-      throw new Error('Failed to parse JSON from model response');
+    const raw = collectText(result);
+    const jsonCandidate = sanitizeModelJson(raw);
+    let parsed: ExtractedData | null = null;
+    if (jsonCandidate) {
+      try { parsed = JSON.parse(jsonCandidate); } catch { /* fallthrough */ }
+    }
+    if (!parsed) {
+      res.status(500).json({ error: 'Model returned unparseable output', raw });
+      return;
     }
     parsed.entries = (parsed.entries || []).map((e: any): FinanceEntry => ({
       description: (e.description || '').trim(),
@@ -74,11 +69,32 @@ export default async function handler(req: any, res: any) {
   }
 }
 
-function extractFirstJson(text: string): string {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error('No JSON object found in model response');
+function collectText(result: any): string {
+  if (!result) return '';
+  // Attempt direct .text()
+  if (typeof result.text === 'function') {
+    try { const t = result.text(); if (t) return t; } catch {}
   }
-  return text.slice(start, end + 1);
+  // Traverse candidates structure
+  const parts: string[] = [];
+  const cands = (result.response && result.response.candidates) || result.candidates || [];
+  for (const c of cands) {
+    const cps = c.content?.parts || c.parts || [];
+    for (const p of cps) {
+      if (typeof p.text === 'string') parts.push(p.text);
+    }
+  }
+  return parts.join('\n');
+}
+
+function sanitizeModelJson(raw: string): string | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/```(?:json)?/gi, '```') // normalize fences
+    .replace(/```/g, '') // drop code fences
+    .trim();
+  // Find first { ... } block
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) return null;
+  return cleaned.slice(start, end + 1);
 }

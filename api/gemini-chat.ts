@@ -36,9 +36,8 @@ export default async function handler(req: any, res: any) {
       model: 'gemini-2.5-flash',
       contents: [ { role: 'user', parts: [ { text: prompt } ] } ]
     });
-  // @ts-ignore tolerate differing response shape
-  const answer: string = typeof result.text === 'function' ? result.text() : (result as any).response?.text?.() || '';
-    res.status(200).json({ answer });
+    const answer = collectText(result).trim();
+    res.status(200).json({ answer: answer || 'No answer generated.' });
   } catch (err: any) {
     console.error('gemini-chat error', err);
     res.status(500).json({ error: err.message || 'Unexpected error' });
@@ -52,4 +51,18 @@ function summarizeEntries(entries: FinanceEntry[]) {
     totals[e.category][e.type] += e.amount;
   }
   return { totals };
+}
+
+function collectText(result: any): string {
+  if (!result) return '';
+  if (typeof result.text === 'function') {
+    try { const t = result.text(); if (t) return t; } catch {}
+  }
+  const parts: string[] = [];
+  const cands = (result.response && result.response.candidates) || result.candidates || [];
+  for (const c of cands) {
+    const cps = c.content?.parts || c.parts || [];
+    for (const p of cps) if (typeof p.text === 'string') parts.push(p.text);
+  }
+  return parts.join('\n');
 }
