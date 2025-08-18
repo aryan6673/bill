@@ -14,18 +14,25 @@ const usingServerProxy = !API_KEY; // when no client key, we'll call our backend
 
 export const extractFinanceDataFromImage = async (base64Image: string, existingCategories: string[]): Promise<ExtractedData> => {
     if (usingServerProxy) {
-        // Call serverless endpoint
-        const res = await fetch('/api/gemini-extract', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ imageBase64: base64Image, categories: existingCategories })
-        });
-        if (!res.ok) {
-            const text = await res.text();
-            throw new Error(`Gemini extract failed (${res.status}): ${text}`);
+        try {
+            const res = await fetch('/api/gemini-extract', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ imageBase64: base64Image, categories: existingCategories })
+            });
+            if (!res.ok) {
+                const text = await res.text();
+                if (res.status === 404) {
+                    throw new Error("/api/gemini-extract not found. In local dev Vite does not serve serverless functions. Either run `vercel dev` OR add VITE_GEMINI_API_KEY in .env.local and restart.");
+                }
+                throw new Error(`Gemini extract failed (${res.status}): ${text}`);
+            }
+            const data = await res.json();
+            return data as ExtractedData;
+        } catch (e:any) {
+            console.warn('[Gemini extract] proxy fallback error', e);
+            throw e;
         }
-        const data = await res.json();
-        return data as ExtractedData;
     }
     if (!ai) {
         throw new Error("Gemini client not initialized.");
@@ -123,17 +130,24 @@ export const answerFromData = async (question: string, data: FinanceEntry[]): Pr
     }
 
     if (usingServerProxy) {
-        const res = await fetch('/api/gemini-chat', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ question, data })
-        });
-        if (!res.ok) {
-            const text = await res.text();
-            return `AI service error (${res.status}): ${text}`;
+        try {
+            const res = await fetch('/api/gemini-chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ question, data })
+            });
+            if (!res.ok) {
+                const text = await res.text();
+                if (res.status === 404) {
+                    return "AI chat endpoint /api/gemini-chat not found. For local dev either run `vercel dev` for serverless routes or temporarily add VITE_GEMINI_API_KEY in .env.local and restart.";
+                }
+                return `AI service error (${res.status}): ${text}`;
+            }
+            const out = await res.json();
+            return out.answer ?? 'No answer returned.';
+        } catch (e:any) {
+            return `AI chat network error: ${e.message || e}`;
         }
-        const out = await res.json();
-        return out.answer ?? 'No answer returned.';
     }
     if (!ai) {
         return "AI not configured.";
