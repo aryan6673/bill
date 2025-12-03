@@ -105,7 +105,7 @@ Respond ONLY with JSON following the schema. Include vendorConfidence (0-1) and 
       let result;
       try {
         result = await genAI.models.generateContent({
-          model: 'gemini-1.5-flash', 
+          model: 'gemini-2.5-flash', 
           contents: { 
             parts: [
               { text: prompt },
@@ -121,7 +121,7 @@ Respond ONLY with JSON following the schema. Include vendorConfidence (0-1) and 
         console.log("Schema-based call failed, trying plain text mode", err);
         // If schema enforcement fails, try plain text mode as fallback
         result = await genAI.models.generateContent({
-          model: 'gemini-1.5-flash',
+          model: 'gemini-2.5-flash',
           contents: { 
             parts: [
               { text: prompt + "\n\nIMPORTANT: RESPOND WITH JSON ONLY. INCLUDE VENDOR NAME AND ALL LINE ITEMS." },
@@ -210,7 +210,7 @@ Respond ONLY with JSON following the schema. Include vendorConfidence (0-1) and 
           console.log('Attempting focused vendor-only extraction');
           const vendorPrompt = `You will extract ONLY the probable business/merchant/store name from the receipt image. Return JSON: {"vendor": string, "vendorConfidence": number (0-1), "vendorCandidates": string[]}. Prefer the top-most large uppercase brand-like line. Exclude words like RECEIPT, INVOICE, TAX, TOTAL. Always produce a vendor guess.`;
           const vendorResult = await genAI.models.generateContent({
-            model: 'gemini-1.5-flash',
+            model: 'gemini-2.5-flash',
             contents: { parts: [ { text: vendorPrompt }, { inlineData: { data: cleaned, mimeType: 'image/jpeg' } } ] }
           });
           const vendorRaw = collectText(vendorResult);
@@ -302,7 +302,7 @@ Respond ONLY with JSON following the schema. Include vendorConfidence (0-1) and 
             console.log("Attempting second model call for recovery...");
             const retryPrompt = `You failed previously to list line items. Return ONLY JSON. If receipt has multiple items, list them individually. If only a total is visible, create one entry with description \"Receipt Total\" and the total amount. Required JSON schema: { vendor: string, date: YYYY-MM-DD, entries: [ { description: string, amount: number, category: string, date: YYYY-MM-DD, type: \"expense\" } ] }. Vendor (business/store) must never be empty.`;
             const retryResult = await genAI.models.generateContent({
-              model: 'gemini-1.5-flash',
+              model: 'gemini-2.5-flash',
               contents: {
                 parts: [
                   { text: retryPrompt },
